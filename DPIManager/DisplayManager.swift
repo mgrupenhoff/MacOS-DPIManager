@@ -54,16 +54,20 @@ class DisplayManager: ObservableObject {
 
             let name = getDisplayName(displayID: displayID) ?? "Display \(CGDisplayPixelsWide(displayID))x\(CGDisplayPixelsHigh(displayID))"
 
-            // Unpadded lowercase hex, as in macOS's own override paths
-            // (DisplayVendorID-472/DisplayProductID-eaa, not DisplayVendorID-0472).
+            // Two monitors of the same model share vendor and product IDs, so
+            // identify each by its display ID.
             let display = Display(
-                id: "\(vendorID)-\(productID)",
+                id: "\(displayID)",
                 index: index,
+                // Unpadded lowercase hex, as in macOS's own override paths
+                // (DisplayVendorID-472/DisplayProductID-eaa, not DisplayVendorID-0472).
                 vendorID: String(vendorID, radix: 16),
                 productID: String(productID, radix: 16),
                 name: name,
                 isAppleSilicon: DisplayManager.isAppleSiliconMac,
-                nativeSize: nativeSize(displayID: displayID)
+                nativeSize: nativeSize(displayID: displayID),
+                isBuiltin: CGDisplayIsBuiltin(displayID) != 0,
+                isMain: CGDisplayIsMain(displayID) != 0
             )
 
             displays.append(display)

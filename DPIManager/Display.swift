@@ -8,6 +8,8 @@ struct Display: Identifiable, Hashable {
     let name: String
     var isAppleSilicon: Bool
     let nativeSize: PixelSize?
+    let isBuiltin: Bool
+    let isMain: Bool
 
     var description: String {
         "\(name) (\(vendorID):\(productID))"
