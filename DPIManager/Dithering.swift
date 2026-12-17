@@ -46,19 +46,20 @@ enum Dithering {
         environment.framebuffers().contains { $0.ditherEnabled != nil }
     }
 
-    /// A short human-readable summary of the current dithering state across `framebuffers`.
-    static func summary(_ framebuffers: [Framebuffer]) -> String {
+    /// A line describing the displays when they don't match `setting`, nil when they do.
+    static func mismatch(_ framebuffers: [Framebuffer], setting: DitheringSetting) -> String? {
         let states = framebuffers.compactMap(\.ditherEnabled)
         guard !states.isEmpty else { return "Not available on this Mac." }
 
-        let offCount = states.count { !$0 }
-        if offCount == 0 {
-            return "On."
+        let expected = setting == .system
+        let count = states.count { $0 != expected }
+        guard count > 0 else { return nil }
+        let displays = count < states.count ? "\(count) of \(states.count) displays"
+            : count == 1 ? "1 display" : "\(count) displays"
+        switch setting {
+        case .off: return "Dithering is still on for \(displays)."
+        case .system: return "Dithering is off on \(displays) until the next restart."
         }
-        if offCount == states.count {
-            return offCount == 1 ? "Off on 1 display." : "Off on \(offCount) displays."
-        }
-        return "Off on \(offCount) of \(states.count) displays."
     }
 
     private static func readFramebuffers() -> [Framebuffer] {

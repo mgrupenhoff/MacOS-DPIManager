@@ -74,9 +74,8 @@ struct DitheringSettingsTests {
         #expect(model.saved == .off)
         #expect(model.message == nil)
         #expect(!model.canApply)
-        #expect(!model.showsLoginItemsButton)
-        #expect(model.statusLines.first == "Off on 2 displays.")
-        #expect(model.statusLines.contains("Kept off in the background."))
+        #expect(!model.needsLoginItemsApproval)
+        #expect(model.statusLines == ["Kept off in the background."])
     }
 
     @Test func applySystemRestoresAndRemoves() throws {
@@ -136,8 +135,8 @@ struct DitheringSettingsTests {
         #expect(model.saved == .system)
         #expect(model.message == nil)
         #expect(try ProfileConfig.load(from: configURL).settings.dithering == .system)
-        #expect(model.statusLines == ["On."])
-        #expect(!model.showsLoginItemsButton)
+        #expect(model.statusLines.isEmpty)
+        #expect(!model.needsLoginItemsApproval)
     }
 
     @Test func applyFailureReportsAndClaimsNothing() throws {
@@ -175,7 +174,7 @@ struct DitheringSettingsTests {
         #expect(!setCalled)
         #expect(!launchctlCalled)
         #expect(!FileManager.default.fileExists(atPath: WatcherAgent(environment: env.agent).plistURL.path))
-        #expect(model.statusLines == ["On."])
+        #expect(model.statusLines.isEmpty)
     }
 
     @Test func applyDitherFailureReportsAndDoesNotClaimSuccess() throws {
@@ -219,7 +218,7 @@ struct DitheringSettingsTests {
         #expect(model.saved == .off)
         #expect(try ProfileConfig.load(from: configURL).settings.dithering == .off)
         #expect(model.statusLines == [
-            "Off on 1 of 2 displays.",
+            "Dithering is still on for 1 of 2 displays.",
             "The background agent isn't running; dithering returns after a restart.",
         ])
     }
@@ -255,7 +254,6 @@ struct DitheringSettingsTests {
         #expect(model.saved == .off)
         #expect(try ProfileConfig.load(from: configURL).settings.dithering == .off)
         #expect(model.statusLines == [
-            "Off on 1 display.",
             "The background agent isn't running; dithering returns after a restart.",
         ])
     }
@@ -314,11 +312,8 @@ struct DitheringSettingsTests {
         model.load()
 
         #expect(model.saved == .off)
-        #expect(model.showsLoginItemsButton)
-        #expect(model.statusLines == [
-            "Off on 1 display.",
-            "Allow DPIManager in Login Items to keep this after a restart.",
-        ])
+        #expect(model.needsLoginItemsApproval)
+        #expect(model.statusLines.isEmpty)
     }
 
     @Test func notRunningShowsBackgroundWarning() throws {
@@ -336,9 +331,8 @@ struct DitheringSettingsTests {
         let model = DitheringSettingsModel(environment: env)
         model.load()
 
-        #expect(!model.showsLoginItemsButton)
+        #expect(!model.needsLoginItemsApproval)
         #expect(model.statusLines == [
-            "Off on 1 display.",
             "The background agent isn't running; dithering returns after a restart.",
         ])
     }
@@ -399,7 +393,6 @@ struct DitheringSettingsTests {
         #expect(!launchctlCalled)
         #expect(!FileManager.default.fileExists(atPath: WatcherAgent(environment: env.agent).plistURL.path))
         #expect(model.statusLines == [
-            "Off on 1 display.",
             "The background agent runs only from an Applications folder.",
         ])
     }

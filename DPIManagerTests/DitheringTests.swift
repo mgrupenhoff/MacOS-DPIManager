@@ -91,22 +91,24 @@ struct DitheringTests {
         #expect(Dithering.isSupported(environment: supported))
     }
 
-    @Test func summaryStrings() {
+    @Test func mismatchStrings() {
         let off1 = Framebuffer(registryID: 1, isExternal: false, ditherEnabled: false)
         let off2 = Framebuffer(registryID: 2, isExternal: true, ditherEnabled: false)
         let on1 = Framebuffer(registryID: 3, isExternal: false, ditherEnabled: true)
         let on2 = Framebuffer(registryID: 4, isExternal: true, ditherEnabled: true)
         let missing = Framebuffer(registryID: 5, isExternal: true, ditherEnabled: nil)
 
-        #expect(Dithering.summary([]) == "Not available on this Mac.")
-        #expect(Dithering.summary([missing]) == "Not available on this Mac.")
-        #expect(Dithering.summary([off1]) == "Off on 1 display.")
-        #expect(Dithering.summary([off1, missing]) == "Off on 1 display.")
-        #expect(Dithering.summary([off1, off2]) == "Off on 2 displays.")
-        #expect(Dithering.summary([on1]) == "On.")
-        #expect(Dithering.summary([on1, on2, missing]) == "On.")
-        #expect(Dithering.summary([off1, on1]) == "Off on 1 of 2 displays.")
-        #expect(Dithering.summary([off1, off2, on1, missing]) == "Off on 2 of 3 displays.")
+        #expect(Dithering.mismatch([], setting: .system) == "Not available on this Mac.")
+        #expect(Dithering.mismatch([missing], setting: .off) == "Not available on this Mac.")
+
+        #expect(Dithering.mismatch([on1, on2, missing], setting: .system) == nil)
+        #expect(Dithering.mismatch([off1, missing], setting: .system) == "Dithering is off on 1 display until the next restart.")
+        #expect(Dithering.mismatch([off1, off2], setting: .system) == "Dithering is off on 2 displays until the next restart.")
+        #expect(Dithering.mismatch([off1, on1], setting: .system) == "Dithering is off on 1 of 2 displays until the next restart.")
+
+        #expect(Dithering.mismatch([off1, off2, missing], setting: .off) == nil)
+        #expect(Dithering.mismatch([on1], setting: .off) == "Dithering is still on for 1 display.")
+        #expect(Dithering.mismatch([off1, on1, on2], setting: .off) == "Dithering is still on for 2 of 3 displays.")
     }
 
     @Test func boolValueDecodesKnownForms() {

@@ -38,7 +38,8 @@ final class DitheringSettingsModel {
     private(set) var isSupported: Bool
     private(set) var statusLines: [String] = []
     private(set) var message: String?
-    private(set) var showsLoginItemsButton = false
+    /// Off in Login Items: the section links there.
+    private(set) var needsLoginItemsApproval = false
 
     /// Whether Apply can run: `config.json` loaded cleanly and the selection differs from what is saved.
     var canApply: Bool {
@@ -117,8 +118,8 @@ final class DitheringSettingsModel {
         let framebuffers = environment.dithering.framebuffers()
         isSupported = framebuffers.contains { $0.ditherEnabled != nil }
 
-        var lines = [Dithering.summary(framebuffers)]
-        var showLoginItems = false
+        var lines = [Dithering.mismatch(framebuffers, setting: saved)].compactMap { $0 }
+        var needsApproval = false
 
         if saved == .off {
             if let skippedMessage {
@@ -130,8 +131,7 @@ final class DitheringSettingsModel {
                 case .notRunning, .notInstalled:
                     lines.append("The background agent isn't running; dithering returns after a restart.")
                 case .disabled:
-                    lines.append("Allow DPIManager in Login Items to keep this after a restart.")
-                    showLoginItems = true
+                    needsApproval = true
                 }
             }
         }
@@ -141,7 +141,7 @@ final class DitheringSettingsModel {
         }
 
         statusLines = lines
-        showsLoginItemsButton = showLoginItems
+        needsLoginItemsApproval = needsApproval
     }
 
     /// Reconciles the LaunchAgent against `config.json` at app launch, ignoring unreadable configs
@@ -155,6 +155,19 @@ final class DitheringSettingsModel {
 /// The Temporal dithering section of the Settings window.
 struct DitheringSettingsSection: View {
     @Bindable var model: DitheringSettingsModel
+
+    /// The link's URL is a placeholder: the action opens Login Items through `SMAppService`.
+    private static var loginItemsHint: some View {
+        Text("Allow DPIManager in [Login Items](dpimanager:login-items) to keep this after a restart.")
+            .font(.system(size: 10.5))
+            .foregroundStyle(Theme.textSecondary)
+            .tint(Theme.accent)
+            .fixedSize(horizontal: false, vertical: true)
+            .environment(\.openURL, OpenURLAction { _ in
+                SMAppService.openSystemSettingsLoginItems()
+                return .handled
+            })
+    }
 
     static let captionText = "Your Mac flickers pixels between nearby colors to show more shades than the panel can. Some people find this causes eye strain or headaches. Off stops it; smooth gradients may show slight banding. Takes effect immediately and stays off after restarts while DPIManager runs in the background."
     static let learnMoreURL = URL(string: "https://github.com/aiaf/Stillcolor#readme")!
@@ -173,22 +186,17 @@ struct DitheringSettingsSection: View {
                     .font(.system(size: 10.5))
                     .foregroundStyle(Theme.accent)
             }
-            HStack(alignment: .center, spacing: 12) {
-                Button("Apply") { model.apply() }
-                    .buttonStyle(PanelButtonStyle(isPrimary: true))
-                    .disabled(!model.canApply)
-                if model.showsLoginItemsButton {
-                    Button("Open Login Items") {
-                        SMAppService.openSystemSettingsLoginItems()
-                    }
-                    .buttonStyle(PanelButtonStyle())
-                }
-            }
+            Button("Apply") { model.apply() }
+                .buttonStyle(PanelButtonStyle(isPrimary: true))
+                .disabled(!model.canApply)
             if let message = model.message {
                 Caption(message, color: Theme.danger)
             }
-            if !model.statusLines.isEmpty {
+            if model.needsLoginItemsApproval || !model.statusLines.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
+                    if model.needsLoginItemsApproval {
+                        Self.loginItemsHint
+                    }
                     ForEach(model.statusLines, id: \.self) { line in
                         Caption(line, color: Theme.textSecondary)
                     }
