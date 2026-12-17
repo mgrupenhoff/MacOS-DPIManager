@@ -4,7 +4,21 @@ import IOKit
 import IOKit.graphics
 import AppKit
 
-/// Detects the connected displays.
+enum DisplayModeError: LocalizedError, Equatable {
+    case notAvailable
+    case failed(Int32)
+
+    var errorDescription: String? {
+        switch self {
+        case .notAvailable:
+            "That size is no longer available on this display."
+        case .failed(let code):
+            "macOS couldn't switch the display mode (error \(code))."
+        }
+    }
+}
+
+/// Detects the connected displays and switches their modes through public CoreGraphics.
 enum DisplayManager {
     /// On the main actor because `NSScreen` supplies the display names.
     @MainActor static func connectedDisplays() -> [Display] {
@@ -28,23 +42,65 @@ enum DisplayManager {
             let productID = CGDisplayModelNumber(displayID)
 
             let name = displayName(displayID: displayID) ?? "Display \(CGDisplayPixelsWide(displayID))x\(CGDisplayPixelsHigh(displayID))"
+            let modes = allCGModes(displayID: displayID).map(displayMode(from:))
 
             let display = Display(
                 id: displayID,
                 vendorID: vendorID,
                 productID: productID,
                 name: name,
-                nativeSize: nativeSize(displayID: displayID),
+                nativeSize: nativeSize(displayID: displayID, modes: modes),
                 isBuiltin: CGDisplayIsBuiltin(displayID) != 0,
                 isMain: CGDisplayIsMain(displayID) != 0,
-                currentMode: currentMode(displayID: displayID),
-                physicalWidthMM: physicalWidthMM(displayID: displayID)
+                currentMode: CGDisplayCopyDisplayMode(displayID).map(displayMode(from:)),
+                physicalWidthMM: physicalWidthMM(displayID: displayID),
+                modes: modes,
+                isMirrored: CGDisplayIsInMirrorSet(displayID) != 0
             )
 
             displays.append(display)
         }
 
         return displays
+    }
+
+    /// Switches `displayID` permanently to the live CoreGraphics mode matching `mode`.
+    @MainActor static func setMode(_ displayID: CGDirectDisplayID, to mode: DisplayMode) throws {
+        let cgModes = allCGModes(displayID: displayID)
+        guard let index = matchingModeIndex(for: mode, in: cgModes.map(displayMode(from:))) else {
+            throw DisplayModeError.notAvailable
+        }
+        let match = cgModes[index]
+
+        var config: CGDisplayConfigRef?
+        let begin = CGBeginDisplayConfiguration(&config)
+        guard begin == .success, let config else {
+            throw DisplayModeError.failed(begin.rawValue)
+        }
+
+        let configure = CGConfigureDisplayWithDisplayMode(config, displayID, match, nil)
+        guard configure == .success else {
+            CGCancelDisplayConfiguration(config)
+            throw DisplayModeError.failed(configure.rawValue)
+        }
+
+        let complete = CGCompleteDisplayConfiguration(config, .permanently)
+        guard complete == .success else {
+            throw DisplayModeError.failed(complete.rawValue)
+        }
+    }
+
+    /// Picks the candidate matching `target`: exact `ioDisplayModeID` first, else a candidate with
+    /// the same dimensions, whole-Hz rate and `isUsableForDesktop`, preferring the closest refresh rate.
+    static func matchingModeIndex(for target: DisplayMode, in candidates: [DisplayMode]) -> Int? {
+        if let id = target.ioDisplayModeID,
+           let exact = candidates.firstIndex(where: { $0.ioDisplayModeID == id }) {
+            return exact
+        }
+        return candidates.enumerated()
+            .filter { $0.element.hasSameDimensionsAndRate(as: target) && $0.element.isUsableForDesktop == target.isUsableForDesktop }
+            .min { abs($0.element.refreshRate - target.refreshRate) < abs($1.element.refreshRate - target.refreshRate) }?
+            .offset
     }
 
     @MainActor private static func displayName(displayID: CGDirectDisplayID) -> String? {
@@ -92,26 +148,31 @@ enum DisplayManager {
         return nil
     }
 
+    private static func allCGModes(displayID: CGDirectDisplayID) -> [CGDisplayMode] {
+        let options = [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary
+        return CGDisplayCopyAllDisplayModes(displayID, options) as? [CGDisplayMode] ?? []
+    }
+
+    private static func displayMode(from mode: CGDisplayMode) -> DisplayMode {
+        DisplayMode(
+            pointSize: PixelSize(width: UInt32(mode.width), height: UInt32(mode.height)),
+            pixelSize: PixelSize(width: UInt32(mode.pixelWidth), height: UInt32(mode.pixelHeight)),
+            refreshRate: mode.refreshRate,
+            isNative: mode.ioFlags & UInt32(kDisplayModeNativeFlag) != 0,
+            isDefault: mode.ioFlags & UInt32(kDisplayModeDefaultFlag) != 0,
+            isUsableForDesktop: mode.isUsableForDesktopGUI(),
+            ioDisplayModeID: mode.ioDisplayModeID
+        )
+    }
+
     /// The panel's native resolution: the larger of the EDID preferred timing and
     /// the mode macOS flags as native. Either can be too small: macOS sometimes
     /// guesses a smaller native size, and an EDID timing can't describe widths
     /// above 4095 (5K panels list a smaller timing there).
-    private static func nativeSize(displayID: CGDirectDisplayID) -> PixelSize? {
-        let options = [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary
-        let modes = CGDisplayCopyAllDisplayModes(displayID, options) as? [CGDisplayMode] ?? []
-        let nativeModes = modes
-            .filter { $0.ioFlags & UInt32(kDisplayModeNativeFlag) != 0 }
-            .map { PixelSize(width: UInt32($0.pixelWidth), height: UInt32($0.pixelHeight)) }
+    private static func nativeSize(displayID: CGDirectDisplayID, modes: [DisplayMode]) -> PixelSize? {
+        let nativeModes = modes.filter(\.isNative).map(\.pixelSize)
         let candidates = nativeModes + [edidPreferredSize(displayID: displayID)].compactMap { $0 }
         return candidates.max { $0.area < $1.area }
-    }
-
-    private static func currentMode(displayID: CGDirectDisplayID) -> DisplayMode? {
-        CGDisplayCopyDisplayMode(displayID).map {
-            DisplayMode(pointSize: PixelSize(width: UInt32($0.width), height: UInt32($0.height)),
-                        pixelSize: PixelSize(width: UInt32($0.pixelWidth), height: UInt32($0.pixelHeight)),
-                        refreshRate: $0.refreshRate)
-        }
     }
 
     private static func physicalWidthMM(displayID: CGDirectDisplayID) -> Double? {

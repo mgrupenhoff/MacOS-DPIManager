@@ -17,7 +17,7 @@ struct OverridePreviewTests {
         try #require(ProfileConfig.load(from: Fixtures.url("config.json")).profile(vendorID: 0x472, productID: 0xEAA))
     }
 
-    /// The Acer default: 21 sizes from 1280 to 1920 pixels wide, every second 16:9 size.
+    /// An Acer step-2 profile (including odd sizes): 21 sizes from 1280 to 1920 pixels wide, every second 16:9 size.
     private static func acerDefault(ppmm: Double? = nil) -> DisplayProfile {
         DisplayProfile(vendorID: 0x472, productID: 0xEAA, nativeSize: acerNative,
                        sizes: .init(aspectRatio: .init(minWidth: 1280, maxWidth: 1920, step: 2)),
@@ -63,9 +63,9 @@ struct OverridePreviewTests {
 
         let removed = preview.groups[0]
         #expect(removed.lines.count == 20)
-        #expect(removed.lines.first == "1296×729 · 1.48 px/pt")
-        #expect(removed.lines.contains("1680×945 · 1.14 px/pt · even"))
-        #expect(removed.lines.last == "1904×1071 · 1.01 px/pt")
+        #expect(removed.lines.first == "1296×729 · 1.48 px/pt · odd")
+        #expect(removed.lines.contains("1680×945 · 1.14 px/pt"))
+        #expect(removed.lines.last == "1904×1071 · 1.01 px/pt · odd")
 
         let changed = preview.groups[1]
         #expect(Array(changed.lines.prefix(4)) == [
@@ -76,9 +76,9 @@ struct OverridePreviewTests {
         ])
         let changedSizeLines = Array(changed.lines.dropFirst(4))
         #expect(changedSizeLines.count == 21)
-        #expect(changedSizeLines.first == "  1280×720 · 1.50 px/pt · even")
-        #expect(changedSizeLines.contains("  1600×900 · 1.20 px/pt · even"))
-        #expect(changedSizeLines.last == "  1920×1080 · 1.00 px/pt · even")
+        #expect(changedSizeLines.first == "  1280×720 · 1.50 px/pt")
+        #expect(changedSizeLines.contains("  1600×900 · 1.20 px/pt"))
+        #expect(changedSizeLines.last == "  1920×1080 · 1.00 px/pt")
 
         let other = preview.groups[2]
         #expect(other.lines == ["target-default-ppmm: nil -> 9.3"])
@@ -90,7 +90,7 @@ struct OverridePreviewTests {
         #expect(preview.summary == "Will add 40 sizes, change 1 size, and change 1 other setting")
         #expect(preview.groups.map(\.title) == ["Added sizes (40)", "Changed sizes (1)", "Other settings (1)"])
         #expect(preview.groups[0].lines.count == 40)
-        #expect(preview.groups[0].lines.first == "1280×720 · 1.50 px/pt · even")
+        #expect(preview.groups[0].lines.first == "1280×720 · 1.50 px/pt")
         #expect(preview.groups[1].lines == [
             "1600×900 loses:",
             "  − 2× with flags 0x4 0x800000",
@@ -98,7 +98,7 @@ struct OverridePreviewTests {
             "  + 1× (same size, not sharp)",
             "  + 2× with flags 0x9 0x200000",
             "Size:",
-            "  1600×900 · 1.20 px/pt · even",
+            "  1600×900 · 1.20 px/pt",
         ])
         #expect(preview.groups[2].lines == ["target-default-ppmm: 10.07 -> nil"])
     }
@@ -111,7 +111,7 @@ struct OverridePreviewTests {
         #expect(preview.summary == "Will remove 40 sizes")
         #expect(preview.groups.map(\.title) == ["Removed sizes (40)"])
         #expect(preview.groups[0].lines.count == 40)
-        #expect(preview.groups[0].lines.first == "1280×720 · 1.50 px/pt · even")
+        #expect(preview.groups[0].lines.first == "1280×720 · 1.50 px/pt")
     }
 
     @Test func addAndRemove() throws {
@@ -120,8 +120,8 @@ struct OverridePreviewTests {
         let preview = try Self.installed(installed, draft: draft)
         #expect(preview.summary == "Will add 1 size, remove 1")
         #expect(preview.groups == [
-            .init(title: "Added sizes (1)", lines: ["1366×768 · 1.41 px/pt"]),
-            .init(title: "Removed sizes (1)", lines: ["1280×720 · 1.50 px/pt · even"]),
+            .init(title: "Added sizes (1)", lines: ["1366×768 · 1.41 px/pt · odd"]),
+            .init(title: "Removed sizes (1)", lines: ["1280×720 · 1.50 px/pt"]),
         ])
     }
 
@@ -132,8 +132,8 @@ struct OverridePreviewTests {
         let preview = try Self.installed(installed, draft: draft)
         #expect(preview.summary == "Will add 20 sizes, remove 1")
         #expect(preview.groups.map(\.title) == ["Added sizes (20)", "Removed sizes (1)"])
-        #expect(preview.groups[0].lines.first == "1280×720 · 1.50 px/pt · even")
-        #expect(preview.groups[1].lines == ["1024×576 · 1.88 px/pt"])
+        #expect(preview.groups[0].lines.first == "1280×720 · 1.50 px/pt")
+        #expect(preview.groups[1].lines == ["1024×576 · 1.88 px/pt · odd"])
     }
 
     @Test func multipleChangedSizeGroups() throws {
@@ -167,14 +167,14 @@ struct OverridePreviewTests {
                 "and gain:",
                 "  + 2× with flags 0x9 0x200000",
                 "The 2 sizes:",
-                "  1280×720 · 1.50 px/pt · even",
-                "  1440×810 · 1.33 px/pt · even",
+                "  1280×720 · 1.50 px/pt",
+                "  1440×810 · 1.33 px/pt",
                 "1600×900 loses:",
                 "  − 2× with flags 0x4 0x800000",
                 "and gains:",
                 "  + 2× with flags 0x9 0x200000",
                 "Size:",
-                "  1600×900 · 1.20 px/pt · even",
+                "  1600×900 · 1.20 px/pt",
             ]),
         ])
     }
@@ -208,10 +208,10 @@ struct OverridePreviewTests {
             Will add 1 size, remove 1, change 1 size, and change 1 other setting
 
             Added sizes (1)
-            1366×768 · 1.41 px/pt
+            1366×768 · 1.41 px/pt · odd
 
             Removed sizes (1)
-            1280×720 · 1.50 px/pt · even
+            1280×720 · 1.50 px/pt
 
             Changed sizes (1)
             1600×900 loses:
@@ -219,7 +219,7 @@ struct OverridePreviewTests {
             and gains:
               + 2× with flags 0x9
             Size:
-              1600×900 · 1.20 px/pt · even
+              1600×900 · 1.20 px/pt
 
             Other settings (1)
             target-default-ppmm: 6.45 -> 6.46
@@ -243,7 +243,7 @@ struct OverridePreviewTests {
         let preview = try Self.installed(installed, draft: draft, hiDPI: nil)
         #expect(preview.summary == "Will add 1 size, change 1 other setting, and turn on HiDPI support")
         #expect(preview.groups == [
-            .init(title: "Added sizes (1)", lines: ["1280×720 · 1.50 px/pt · even"]),
+            .init(title: "Added sizes (1)", lines: ["1280×720 · 1.50 px/pt"]),
             .init(title: "Other settings (1)", lines: ["target-default-ppmm: 6.45 -> 6.46"]),
         ])
     }
@@ -260,7 +260,7 @@ struct OverridePreviewTests {
                 "and gains:",
                 "  + 2× with flags 0x9",
                 "Size:",
-                "  1600×900 · 1.20 px/pt · even",
+                "  1600×900 · 1.20 px/pt",
             ]),
         ])
     }
@@ -316,11 +316,11 @@ struct OverridePreviewTests {
         var draft = installed
         draft.sizes?.aspectRatio?.evenOnly = true
         let preview = try Self.installed(installed, draft: draft)
-        // Acer default has 21 sizes (4 even: 1280, 1440, 1600, 1920; 17 uneven).
-        // evenOnly ignores step 2, so 1680x945 is added and the 17 uneven sizes are removed.
+        // The step-2 fixture has 21 sizes (4 even: 1280, 1440, 1600, 1920; 17 odd).
+        // evenOnly ignores step 2, so 1680x945 is added and the 17 odd sizes are removed.
         #expect(preview.summary == "Will add 1 size, remove 17")
         #expect(preview.groups == [
-            .init(title: "Added sizes (1)", lines: ["1680×945 · 1.14 px/pt · even"]),
+            .init(title: "Added sizes (1)", lines: ["1680×945 · 1.14 px/pt"]),
             .init(title: "Removed sizes (17)", lines: try installed.resolvedSizes()
                 .filter { !$0.scalesEvenly(on: Self.acerNative) }
                 .map { $0.displayText(native: Self.acerNative) }),

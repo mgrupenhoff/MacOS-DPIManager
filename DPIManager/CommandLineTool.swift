@@ -14,14 +14,16 @@ struct FileHandleStream: TextOutputStream {
 ///     DPIManager status [--config <path>]
 ///     DPIManager install [--dry-run] [--config <path>]
 ///     DPIManager default-profile [--config <path>]
+///     DPIManager modes
 enum CommandLineTool {
     /// `apply` is internal: `PrivilegedRunner` runs it as root, so it isn't in the usage text.
-    static let commands: Set<String> = ["status", "install", "default-profile", "apply"]
+    static let commands: Set<String> = ["status", "install", "default-profile", "modes", "apply"]
 
     /// Everything the commands read from or change on this Mac. Tests replace parts of it.
     struct Environment {
-        /// Nil: load the file given with `--config`, else `ProfileConfig.defaultURL`.
+        /// Nil: load the file given with `--config`, else `defaultConfigURL`.
         var config: ProfileConfig?
+        var defaultConfigURL = ProfileConfig.defaultURL
         var root = DisplayOverride.overridesRoot
         var displays: () -> [Display] = { MainActor.assumeIsolated { DisplayManager.connectedDisplays() } }
         var displayResolutionEnabled: () -> Bool? = { WindowServerPreferences.displayResolutionEnabled() }
@@ -32,6 +34,7 @@ enum CommandLineTool {
         usage: DPIManager status [--config <path>]
                DPIManager install [--dry-run] [--config <path>]
                DPIManager default-profile [--config <path>]
+               DPIManager modes
         """
 
     private static let usageError: Int32 = 64
@@ -44,6 +47,14 @@ enum CommandLineTool {
         if args.first == "apply" {
             return apply(Array(args.dropFirst()), output: &output, errors: &errors)
         }
+        if args.first == "modes" {
+            guard args.count == 1 else {
+                print(usage, to: &errors)
+                return usageError
+            }
+            printModes(displays: environment.displays(), to: &output)
+            return 0
+        }
         guard let command = args.first, commands.contains(command),
               let options = Options(Array(args.dropFirst()), allowing: command == "install" ? ["--dry-run"] : []) else {
             print(usage, to: &errors)
@@ -51,7 +62,7 @@ enum CommandLineTool {
         }
 
         do {
-            let config = try environment.config ?? ProfileConfig.load(from: options.configURL ?? ProfileConfig.defaultURL)
+            let config = try environment.config ?? ProfileConfig.load(from: options.configURL ?? environment.defaultConfigURL)
             switch command {
             case "default-profile":
                 try printDefaultProfile(config: config, displays: environment.displays(), to: &output)
@@ -152,5 +163,15 @@ enum CommandLineTool {
             .filter { !$0.isBuiltin && config.profile(vendorID: $0.vendorID, productID: $0.productID) == nil }
             .compactMap(DisplayProfile.defaultProfile(for:))
         print(String(decoding: try ProfileConfig(displays: profiles).jsonData(), as: UTF8.self), to: &output)
+    }
+
+    /// Every connected display with every public CoreGraphics mode macOS offers it.
+    private static func printModes(displays: [Display], to output: inout some TextOutputStream) {
+        for display in displays {
+            print("\(display.name) \(display.modelIDDescription)", to: &output)
+            for mode in display.sortedModes {
+                print("  \(mode.listLine(current: display.currentMode))", to: &output)
+            }
+        }
     }
 }

@@ -2,12 +2,23 @@ import CoreGraphics
 import Foundation
 import Observation
 
+/// A display mode switch waiting for confirmation before `deadline`.
+struct PendingSwitch: Equatable {
+    let displayID: CGDirectDisplayID
+    let displayName: String
+    let previous: DisplayMode
+    let new: DisplayMode
+    let deadline: Date
+}
+
 /// Everything the window shows and does, without any view: the connected displays and the
 /// selection, config.json, one `ProfileEditor` per monitor model, each model's saved status,
-/// and the install, save and remove flows. Tests replace what it reads from and changes on
-/// this Mac through `Environment`.
+/// mode switching with revert, and the install, save and remove flows. Tests replace what it
+/// reads from and changes on this Mac through `Environment`.
 @MainActor @Observable
 final class AppModel {
+    static let revertDelay: TimeInterval = 15
+
     struct Environment {
         var configURL = ProfileConfig.defaultURL
         var root = DisplayOverride.overridesRoot
@@ -17,6 +28,9 @@ final class AppModel {
         var runner: @Sendable (InstallPlan) async throws -> [String] = { plan in
             try await Task.detached { try PrivilegedRunner.run(plan) }.value
         }
+        var setMode: @MainActor (CGDirectDisplayID, DisplayMode) throws -> Void = DisplayManager.setMode
+        var now: () -> Date = Date.init
+        var sleep: @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
     }
 
     /// How a model's saved profile compares with its installed override file.
@@ -54,9 +68,19 @@ final class AppModel {
     var lastInstall: PlanResult?
     /// "Canceled." or the error of a model's last action; gone when its next action starts.
     private var errors: [DisplayModelID: String] = [:]
+    /// The display mode switch waiting to be kept or reverted.
+    private(set) var pendingSwitch: PendingSwitch?
+    /// The countdown task that reverts `pendingSwitch` if the user doesn't keep it in time.
+    @ObservationIgnored nonisolated(unsafe) private var revertTask: Task<Void, Never>?
+    /// The error of a display's last mode switch; gone when its next switch starts.
+    private var modeErrors: [CGDirectDisplayID: String] = [:]
 
     init(environment: Environment = Environment()) {
         self.environment = environment
+    }
+
+    deinit {
+        revertTask?.cancel()
     }
 
     // MARK: Displays and editors
@@ -65,6 +89,9 @@ final class AppModel {
     /// kept, also for models that went away, and also while config.json doesn't load.
     func refresh() {
         displays = environment.displays()
+        if let pending = pendingSwitch, !displays.contains(where: { $0.id == pending.displayID }) {
+            clearPendingSwitch()
+        }
         loadConfig()
         Self.canonicalDisplays(from: displays).forEach(reconcileEditor(for:))
         refreshStatuses()
@@ -92,6 +119,107 @@ final class AppModel {
     /// True when another connected display is of the same model, so they share one profile.
     func sharesModel(_ display: Display) -> Bool {
         displays.filter { $0.modelID == display.modelID }.count > 1
+    }
+
+    // MARK: Sharp sizes and switching
+
+    /// Sharp desktop modes offered for `display`, plus disabled rows for installed sizes macOS
+    /// doesn't offer when the display's saved profile is installed.
+    func sharpSizes(for display: Display, includeOdd: Bool = false) -> SharpSizes {
+        let installedSizes: [PixelSize]
+        if !display.isBuiltin,
+           savedStatus(for: display) == .current,
+           let saved = editors[display.modelID]?.saved,
+           (saved.variants ?? DisplayProfile.defaultVariants).contains(where: { $0.scale == 2 }),
+           let resolved = try? saved.resolvedSizes() {
+            installedSizes = resolved
+        } else {
+            installedSizes = []
+        }
+        return SharpSizes.rows(
+            modes: display.modes,
+            current: display.currentMode,
+            installedSizes: installedSizes,
+            nativeSize: display.nativeSize,
+            includeOdd: includeOdd
+        )
+    }
+
+    /// True when `display` isn't mirrored, has a current mode, and no switch is waiting for confirmation.
+    func canSwitch(_ display: Display) -> Bool {
+        !display.isMirrored && display.currentMode != nil && pendingSwitch == nil
+    }
+
+    /// The last mode-switch error for this display, if any; cleared by its next switch.
+    func modeError(for display: Display) -> String? {
+        modeErrors[display.id]
+    }
+
+    /// Switches `display` to `mode` and starts the revert countdown against its previous mode.
+    func switchMode(_ display: Display, to mode: DisplayMode) {
+        guard canSwitch(display), let previous = display.currentMode, !previous.isSameMode(as: mode) else { return }
+        modeErrors[display.id] = nil
+        do {
+            try environment.setMode(display.id, mode)
+        } catch {
+            modeErrors[display.id] = error.localizedDescription
+            return
+        }
+        let pending = PendingSwitch(
+            displayID: display.id,
+            displayName: display.name,
+            previous: previous,
+            new: mode,
+            deadline: environment.now().addingTimeInterval(Self.revertDelay)
+        )
+        pendingSwitch = pending
+        revertTask?.cancel()
+        let sleep = environment.sleep
+        revertTask = Task { [weak self] in
+            do {
+                try await sleep(Self.revertDelay)
+            } catch {
+                return
+            }
+            guard !Task.isCancelled else { return }
+            self?.revertSwitch(ifStill: pending)
+        }
+        refresh()
+    }
+
+    /// Confirms the pending switch without changing the display mode again.
+    func keepSwitch() {
+        clearPendingSwitch()
+    }
+
+    /// Switches back to the mode from before the pending switch and clears it.
+    /// If the display is no longer connected, clears quietly without leaving an error.
+    func revertSwitch() {
+        guard let pending = pendingSwitch else { return }
+        clearPendingSwitch()
+        modeErrors[pending.displayID] = nil
+        var revertError: Error?
+        do {
+            try environment.setMode(pending.displayID, pending.previous)
+        } catch {
+            revertError = error
+        }
+        refresh()
+        if let revertError, displays.contains(where: { $0.id == pending.displayID }) {
+            modeErrors[pending.displayID] = "Couldn't switch back: \(revertError.localizedDescription)"
+        }
+    }
+
+    /// Reverts only if `expected` is still the active pending switch, ignoring stale timers.
+    func revertSwitch(ifStill expected: PendingSwitch) {
+        guard pendingSwitch == expected else { return }
+        revertSwitch()
+    }
+
+    private func clearPendingSwitch() {
+        revertTask?.cancel()
+        revertTask = nil
+        pendingSwitch = nil
     }
 
     private func loadConfig() {

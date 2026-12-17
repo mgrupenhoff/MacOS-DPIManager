@@ -7,16 +7,38 @@ struct DisplayMode: Hashable, CustomStringConvertible {
     let pixelSize: PixelSize
     /// 0 when the mode doesn't report one.
     let refreshRate: Double
+    var isNative = false
+    var isDefault = false
+    var isUsableForDesktop = true
+    var ioDisplayModeID: Int32? = nil
 
     var isHiDPI: Bool { pixelSize.width == 2 * pointSize.width }
+    var roundedRefreshRate: Int { Int(refreshRate.rounded()) }
+
+    /// `60 Hz`, or nil when the mode doesn't report a refresh rate.
+    var refreshRateText: String? { refreshRate > 0 ? "\(roundedRefreshRate) Hz" : nil }
+
+    /// Same CoreGraphics mode ID when both modes have one; otherwise same looks-like size,
+    /// backing pixel size and whole-Hz refresh rate, ignoring flags.
+    func isSameMode(as other: DisplayMode) -> Bool {
+        if let id = ioDisplayModeID, let otherID = other.ioDisplayModeID {
+            return id == otherID
+        }
+        return hasSameDimensionsAndRate(as: other)
+    }
+
+    /// Same looks-like size, backing pixel size and whole-Hz refresh rate, ignoring ID and flags.
+    func hasSameDimensionsAndRate(as other: DisplayMode) -> Bool {
+        pointSize == other.pointSize
+            && pixelSize == other.pixelSize
+            && roundedRefreshRate == other.roundedRefreshRate
+    }
 
     /// `1600x900 HiDPI 60 Hz`, `1920x1080 60 Hz`, or just `1920x1080` without a refresh rate.
-    var description: String { text(size: pointSize.description, rateSeparator: " ") }
-
-    /// The size with "HiDPI" when it is, then the rounded refresh rate unless the mode reports none.
-    func text(size: String, rateSeparator: String) -> String {
-        let sized = isHiDPI ? "\(size) HiDPI" : size
-        return refreshRate > 0 ? "\(sized)\(rateSeparator)\(Int(refreshRate.rounded())) Hz" : sized
+    var description: String {
+        [pointSize.description, isHiDPI ? "HiDPI" : nil, refreshRateText]
+            .compactMap { $0 }
+            .joined(separator: " ")
     }
 }
 
@@ -32,6 +54,17 @@ struct Display: Identifiable, Hashable, DisplayModelIdentified {
     let currentMode: DisplayMode?
     /// The panel's physical width as reported by the display (CGDisplayScreenSize).
     let physicalWidthMM: Double?
+    /// Every mode in the public CoreGraphics list, including duplicate low-resolution ones.
+    var modes: [DisplayMode] = []
+    var isMirrored = false
+
+    /// `modes` sorted by looks-like size, then backing pixel size and refresh rate.
+    var sortedModes: [DisplayMode] {
+        modes.sorted {
+            ($0.pointSize.width, $0.pointSize.height, $0.pixelSize.width, $0.pixelSize.height, $0.refreshRate)
+                < ($1.pointSize.width, $1.pointSize.height, $1.pixelSize.width, $1.pixelSize.height, $1.refreshRate)
+        }
+    }
 }
 
 /// A display model as CoreGraphics and override files identify it.

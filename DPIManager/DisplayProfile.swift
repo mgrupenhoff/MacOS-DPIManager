@@ -80,8 +80,9 @@ struct DisplayProfile: Equatable, DisplayModelIdentified {
 
     /// A starting profile for a connected display: its detected native size and
     /// the exact-ratio sizes from the largest width the 2x backing store allows
-    /// (at most the native width) down to two thirds of it. The step keeps sizes
-    /// at least 32 pixels apart, which also keeps the list short for fine ratios.
+    /// (at most the native width) down to two thirds of it, filtered to even sizes
+    /// (`evenOnly: true`). The step keeps sizes at least 32 pixels apart if odd sizes
+    /// are included, which also keeps the list short for fine ratios.
     /// Nil when the native size is unknown or too wide to have a size. `nativeSize` replaces the
     /// detected one, for a size the user entered.
     static func defaultProfile(for display: Display, nativeSize: PixelSize?) -> DisplayProfile? {
@@ -95,7 +96,7 @@ struct DisplayProfile: Equatable, DisplayModelIdentified {
         let twoThirds = (2 * largestWidth + 3 * ratioWidth - 1) / (3 * ratioWidth)
         // The smallest k from two thirds up that still lands on the largest size.
         let smallest = largest - (largest - twoThirds) / step * step
-        let range = AspectRatioRange(minWidth: smallest * ratioWidth, maxWidth: largestWidth, step: step)
+        let range = AspectRatioRange(minWidth: smallest * ratioWidth, maxWidth: largestWidth, step: step, evenOnly: true)
         var profile = DisplayProfile(name: display.name, vendorID: display.vendorID, productID: display.productID,
                                      nativeSize: native, sizes: Sizes(aspectRatio: range))
 

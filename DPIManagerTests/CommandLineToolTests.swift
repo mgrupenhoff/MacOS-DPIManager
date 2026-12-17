@@ -131,12 +131,68 @@ struct CommandLineToolTests {
         let config = try JSONDecoder().decode(ProfileConfig.self, from: Data(output.utf8))
         #expect(config.displays.map(\.name) == ["New Monitor"])
         #expect(config.displays.first?.vendorID == 0x1234)
+        #expect(config.displays.first?.sizes?.aspectRatio?.evenOnly == true)
     }
 
-    @Test(arguments: [["--bogus"], ["status", "--bogus"], ["status", "--config"], ["status", "--dry-run"], ["nothing"], []])
+    @Test(arguments: [
+        ["--bogus"], ["status", "--bogus"], ["status", "--config"], ["status", "--dry-run"],
+        ["modes", "--bogus"], ["modes", "--config", "/tmp/config.json"], ["nothing"], [],
+    ])
     func badArgumentsAreUsageErrors(args: [String]) {
         let (status, _) = Self.run(args, root: FileManager.default.temporaryDirectory)
         #expect(status == 64)
+    }
+
+    @Test func modesCommandListsEachDisplay() {
+        let builtinCurrent = DisplayMode(pointSize: PixelSize(width: 1512, height: 982),
+                                         pixelSize: PixelSize(width: 3024, height: 1964),
+                                         refreshRate: 120, isDefault: true)
+        let builtinNative = DisplayMode(pointSize: PixelSize(width: 1512, height: 982),
+                                        pixelSize: PixelSize(width: 1512, height: 982),
+                                        refreshRate: 60)
+        let builtin = Display(id: 1, vendorID: 0x610, productID: 0xA050, name: "Built-in",
+                              nativeSize: PixelSize(width: 3024, height: 1964), isBuiltin: true, isMain: true,
+                              currentMode: builtinCurrent, physicalWidthMM: 302,
+                              modes: [builtinCurrent, builtinNative])
+
+        let acerCurrent = DisplayMode(pointSize: PixelSize(width: 1600, height: 900),
+                                      pixelSize: PixelSize(width: 3200, height: 1800),
+                                      refreshRate: 60, isDefault: true)
+        let acer1280x800 = DisplayMode(pointSize: PixelSize(width: 1280, height: 800),
+                                       pixelSize: PixelSize(width: 2560, height: 1600),
+                                       refreshRate: 60)
+        let acer1280x720HiDPI = DisplayMode(pointSize: PixelSize(width: 1280, height: 720),
+                                            pixelSize: PixelSize(width: 2560, height: 1440),
+                                            refreshRate: 60)
+        let acer1280x720OneX = DisplayMode(pointSize: PixelSize(width: 1280, height: 720),
+                                           pixelSize: PixelSize(width: 1280, height: 720),
+                                           refreshRate: 60)
+        let acerNative = DisplayMode(pointSize: PixelSize(width: 1920, height: 1080),
+                                     pixelSize: PixelSize(width: 1920, height: 1080),
+                                     refreshRate: 60, isNative: true)
+        let acer = Display(id: 2, vendorID: 0x472, productID: 0xEAA, name: "Acer PM161Q",
+                           nativeSize: PixelSize(width: 1920, height: 1080), isBuiltin: false, isMain: false,
+                           currentMode: acerCurrent, physicalWidthMM: 344,
+                           modes: [acerNative, acerCurrent, acer1280x800, acer1280x720HiDPI, acer1280x720OneX])
+
+        let env = CommandLineTool.Environment(
+            config: nil,
+            defaultConfigURL: URL(fileURLWithPath: "/nonexistent/config.json"),
+            displays: { [builtin, acer] }
+        )
+        let (status, output) = Self.run(["modes"], environment: env)
+        #expect(status == 0)
+        #expect(output.split(separator: "\n").map(String.init) == [
+            "Built-in 0x610:0xa050",
+            "  1512×982 · 1512×982 px · 60 Hz",
+            "  1512×982 · 3024×1964 px · 120 Hz · HiDPI · default · in use",
+            "Acer PM161Q 0x472:0xeaa",
+            "  1280×720 · 1280×720 px · 60 Hz",
+            "  1280×720 · 2560×1440 px · 60 Hz · HiDPI",
+            "  1280×800 · 2560×1600 px · 60 Hz · HiDPI",
+            "  1600×900 · 3200×1800 px · 60 Hz · HiDPI · default · in use",
+            "  1920×1080 · 1920×1080 px · 60 Hz · native",
+        ])
     }
 
     @Test func installUsesEvenOnlyFilterFromConfig() throws {

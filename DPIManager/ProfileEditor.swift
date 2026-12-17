@@ -147,10 +147,10 @@ final class ProfileEditor {
         return Set(grid + endpoints).sorted { ($0.width, $0.height) < ($1.width, $1.height) }
     }
 
-    /// True when the range includes sizes that don't scale evenly (the default; `evenOnly` off).
+    /// True when the range includes odd sizes (`evenOnly` off; new profiles start with it on).
     /// Unchecking sets `evenOnly`, snaps the endpoints to even candidates, and writes a detected
     /// native size to the draft if missing so CLI and window agree.
-    var includeUnevenSizes: Bool {
+    var includeOddSizes: Bool {
         get { draft.sizes?.aspectRatio?.evenOnly != true }
         set {
             guard isEditable, draft.sizes?.aspectRatio != nil else { return }
@@ -165,7 +165,7 @@ final class ProfileEditor {
     }
 
     /// Hidden when the pickers are hidden or the draft has no range to filter.
-    var showsIncludeUnevenSizes: Bool {
+    var showsIncludeOddSizes: Bool {
         !candidateSizes.isEmpty && draft.sizes?.aspectRatio != nil
     }
 

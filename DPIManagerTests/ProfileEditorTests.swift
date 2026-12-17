@@ -41,10 +41,10 @@ struct ProfileEditorTests {
     @Test func pickingEndpointsWritesMinAndMaxWidth() {
         let editor = ProfileEditor(saved: nil, display: Self.display())
         editor.smallest = Self.size(1440, 810)
-        editor.largest = Self.size(1760, 990)
-        #expect(editor.draft.sizes?.aspectRatio?.minWidth == 1440 && editor.draft.sizes?.aspectRatio?.maxWidth == 1760)
-        #expect(editor.resultingSizes.first == Self.size(1440, 810) && editor.resultingSizes.last == Self.size(1760, 990))
-        #expect(editor.smallest == Self.size(1440, 810) && editor.largest == Self.size(1760, 990))
+        editor.largest = Self.size(1680, 945)
+        #expect(editor.draft.sizes?.aspectRatio?.minWidth == 1440 && editor.draft.sizes?.aspectRatio?.maxWidth == 1680)
+        #expect(editor.resultingSizes.first == Self.size(1440, 810) && editor.resultingSizes.last == Self.size(1680, 945))
+        #expect(editor.smallest == Self.size(1440, 810) && editor.largest == Self.size(1680, 945))
         #expect(editor.isDirty)
     }
 
@@ -64,14 +64,18 @@ struct ProfileEditorTests {
     @Test func pickingPastTheOtherEndpointMovesIt() {
         let editor = ProfileEditor(saved: nil, display: Self.display())
         editor.largest = Self.size(1600, 900)
-        editor.smallest = Self.size(1760, 990)
-        #expect(editor.draft.sizes?.aspectRatio?.minWidth == 1760 && editor.draft.sizes?.aspectRatio?.maxWidth == 1760)
+        editor.smallest = Self.size(1680, 945)
+        #expect(editor.draft.sizes?.aspectRatio?.minWidth == 1680 && editor.draft.sizes?.aspectRatio?.maxWidth == 1680)
         editor.largest = Self.size(1440, 810)
         #expect(editor.draft.sizes?.aspectRatio?.minWidth == 1440 && editor.draft.sizes?.aspectRatio?.maxWidth == 1440)
     }
 
     @Test func candidatesAreOnTheStepGridAnchoredAtTheTop() {
-        let editor = ProfileEditor(saved: nil, display: Self.display())
+        let saved = DisplayProfile(
+            vendorID: 0x472, productID: 0xEAA, nativeSize: Self.size(1920, 1080),
+            sizes: .init(aspectRatio: .init(minWidth: 1280, maxWidth: 1920, step: 2))
+        )
+        let editor = ProfileEditor(saved: saved, display: Self.display())
         let candidates = editor.candidateSizes
         #expect(candidates.first == Self.size(960, 540) && candidates.last == Self.size(1920, 1080))
         #expect(candidates.count == 31)
@@ -168,7 +172,7 @@ struct ProfileEditorTests {
     @Test func narrowingPastAPickedSizeFallsBackToAutomatic() {
         let editor = ProfileEditor(saved: nil, display: Self.dell)
         editor.defaultSize = .size(Self.size(2580, 1080))
-        editor.smallest = Self.size(2752, 1152)
+        editor.smallest = Self.size(3010, 1260)
         #expect(editor.defaultSize == .automatic && editor.draft.targetDefaultPPMM == nil)
     }
 
@@ -176,7 +180,7 @@ struct ProfileEditorTests {
         var saved = try #require(DisplayProfile.defaultProfile(for: Self.dell))
         saved.targetDefaultPPMM = 6.45
         let editor = ProfileEditor(saved: saved, display: Self.dell)
-        editor.smallest = Self.size(2752, 1152)
+        editor.smallest = Self.size(3010, 1260)
         #expect(editor.draft.targetDefaultPPMM == 6.45)
         #expect(editor.defaultSize == .keep(6.45))
     }
@@ -216,7 +220,7 @@ struct ProfileEditorTests {
             #expect(!editor.isEditable && !editor.isDirty)
             editor.smallest = Self.size(2752, 1152)
             editor.largest = Self.size(2752, 1152)
-            editor.includeUnevenSizes = false
+            editor.includeOddSizes = false
             editor.extraSizesText = "1x1"
             editor.defaultSize = .automatic
             editor.nativeSizeText = "100x100"
@@ -462,13 +466,13 @@ struct ProfileEditorTests {
         let hiDPI = DisplayMode(pointSize: Self.size(1600, 900), pixelSize: Self.size(3200, 1800), refreshRate: 60)
         let editor = ProfileEditor(saved: nil, display: Self.display(current: hiDPI))
         #expect(editor.defaultSize == .size(Self.size(1600, 900)))
-        editor.smallest = Self.size(1664, 936)
+        editor.smallest = Self.size(1680, 945)
         #expect(editor.defaultSize == .automatic && editor.draft.targetDefaultPPMM == nil)
 
         // Discarding restores the unsaved default and narrowing again still falls back to automatic.
         editor.discard()
         #expect(editor.defaultSize == .size(Self.size(1600, 900)))
-        editor.smallest = Self.size(1664, 936)
+        editor.smallest = Self.size(1680, 945)
         #expect(editor.defaultSize == .automatic && editor.draft.targetDefaultPPMM == nil)
 
         // Seeding via setNativeSize also tracks the default as unsaved.
@@ -476,7 +480,7 @@ struct ProfileEditorTests {
         unknown.nativeSizeText = "1920x1080"
         unknown.commitNativeSize()
         #expect(unknown.defaultSize == .size(Self.size(1600, 900)))
-        unknown.smallest = Self.size(1664, 936)
+        unknown.smallest = Self.size(1680, 945)
         #expect(unknown.defaultSize == .automatic && unknown.draft.targetDefaultPPMM == nil)
 
         // Once saved, narrowing past a previously picked default keeps the saved value.
@@ -484,7 +488,7 @@ struct ProfileEditorTests {
         saving.defaultSize = .size(Self.size(1600, 900))
         let savedPPMM = saving.draft.targetDefaultPPMM
         saving.markSaved(saving.draft)
-        saving.smallest = Self.size(1664, 936)
+        saving.smallest = Self.size(1680, 945)
         #expect(saving.draft.targetDefaultPPMM == savedPPMM)
         if let savedPPMM { #expect(saving.defaultSize == .keep(savedPPMM)) }
     }
@@ -500,14 +504,29 @@ struct ProfileEditorTests {
 
     // MARK: Even-only filter
 
-    @Test func uncheckingUnevenSizesSnapsEndpointsAndRecheckingRestoresCandidates() throws {
-        // Dell default: 2064x864 .. 3053x1278 -> even candidates 1720, 2150, 2580, 3010.
+    @Test func newDisplayStartsWithOddSizesExcluded() {
         let editor = ProfileEditor(saved: nil, display: Self.dell)
-        let fullCandidates = editor.candidateSizes
-        #expect(editor.includeUnevenSizes && editor.showsIncludeUnevenSizes)
+        #expect(!editor.includeOddSizes && editor.showsIncludeOddSizes)
+        #expect(editor.candidateSizes == [
+            Self.size(1720, 720), Self.size(2150, 900), Self.size(2580, 1080), Self.size(3010, 1260),
+        ])
+        #expect(editor.resultingSizes == [
+            Self.size(2150, 900), Self.size(2580, 1080), Self.size(3010, 1260),
+        ])
+    }
 
-        editor.includeUnevenSizes = false
-        #expect(!editor.includeUnevenSizes)
+    @Test func uncheckingOddSizesSnapsEndpointsAndRecheckingRestoresCandidates() throws {
+        // Dell range with odd sizes: 2064x864 .. 3053x1278 -> even candidates 1720, 2150, 2580, 3010.
+        let saved = DisplayProfile(
+            name: "Dell", vendorID: 0x10AC, productID: 0xA132, nativeSize: Self.size(3440, 1440),
+            sizes: .init(aspectRatio: .init(minWidth: 2064, maxWidth: 3053, step: 1))
+        )
+        let editor = ProfileEditor(saved: saved, display: Self.dell)
+        let fullCandidates = editor.candidateSizes
+        #expect(editor.includeOddSizes && editor.showsIncludeOddSizes)
+
+        editor.includeOddSizes = false
+        #expect(!editor.includeOddSizes)
         #expect(editor.draft.sizes?.aspectRatio?.evenOnly == true)
         #expect(editor.candidateSizes == [
             Self.size(1720, 720), Self.size(2150, 900), Self.size(2580, 1080), Self.size(3010, 1260),
@@ -517,8 +536,8 @@ struct ProfileEditorTests {
         #expect(editor.isDirty)
 
         // Re-checking restores the full candidate list and keeps the snapped endpoints.
-        editor.includeUnevenSizes = true
-        #expect(editor.includeUnevenSizes)
+        editor.includeOddSizes = true
+        #expect(editor.includeOddSizes)
         #expect(editor.draft.sizes?.aspectRatio?.evenOnly == nil)
         #expect(editor.candidateSizes == fullCandidates)
         #expect(editor.smallest == Self.size(2150, 900) && editor.largest == Self.size(3010, 1260))
@@ -526,7 +545,7 @@ struct ProfileEditorTests {
 
         // Discard restores the original range and dirty state.
         editor.discard()
-        #expect(editor.includeUnevenSizes && !editor.isDirty)
+        #expect(editor.includeOddSizes && !editor.isDirty)
         #expect(editor.smallest == Self.size(2064, 864) && editor.largest == Self.size(3053, 1278))
     }
 
@@ -538,7 +557,7 @@ struct ProfileEditorTests {
             sizes: .init(aspectRatio: .init(minWidth: 1296, maxWidth: 1424))
         )
         let editorBelow = ProfileEditor(saved: nearerBelow, display: Self.display())
-        editorBelow.includeUnevenSizes = false
+        editorBelow.includeOddSizes = false
         #expect(editorBelow.smallest == Self.size(1280, 720) && editorBelow.largest == Self.size(1280, 720))
         #expect(editorBelow.resultingSizes == [Self.size(1280, 720)])
 
@@ -548,12 +567,12 @@ struct ProfileEditorTests {
             sizes: .init(aspectRatio: .init(minWidth: 1392, maxWidth: 1424))
         )
         let editorAbove = ProfileEditor(saved: nearerAbove, display: Self.display())
-        editorAbove.includeUnevenSizes = false
+        editorAbove.includeOddSizes = false
         #expect(editorAbove.smallest == Self.size(1440, 810) && editorAbove.largest == Self.size(1440, 810))
         #expect(editorAbove.resultingSizes == [Self.size(1440, 810)])
     }
 
-    @Test func uncheckingUnevenSizesWritesDetectedNativeSizeWhenDraftHasNone() throws {
+    @Test func uncheckingOddSizesWritesDetectedNativeSizeWhenDraftHasNone() throws {
         let saved = DisplayProfile(
             vendorID: 0x472, productID: 0xEAA, nativeSize: nil,
             sizes: .init(aspectRatio: .init(minWidth: 1280, maxWidth: 1920))
@@ -561,7 +580,7 @@ struct ProfileEditorTests {
         let editor = ProfileEditor(saved: saved, display: Self.display(native: Self.size(1920, 1080)))
         #expect(editor.draft.nativeSize == nil)
 
-        editor.includeUnevenSizes = false
+        editor.includeOddSizes = false
         #expect(editor.draft.nativeSize == Self.size(1920, 1080))
         #expect(try editor.draft.override().sizes == [
             Self.size(1280, 720), Self.size(1440, 810), Self.size(1600, 900),
@@ -570,26 +589,30 @@ struct ProfileEditorTests {
         #expect(editor.isDirty)
 
         editor.discard()
-        #expect(editor.draft.nativeSize == nil && editor.includeUnevenSizes && !editor.isDirty)
+        #expect(editor.draft.nativeSize == nil && editor.includeOddSizes && !editor.isDirty)
     }
 
-    @Test func uncheckingUnevenSizesDropsRemovedPickedDefaultSize() {
-        let editor = ProfileEditor(saved: nil, display: Self.display())
+    @Test func uncheckingOddSizesDropsRemovedPickedDefaultSize() {
+        let saved = DisplayProfile(
+            vendorID: 0x472, productID: 0xEAA, nativeSize: Self.size(1920, 1080),
+            sizes: .init(aspectRatio: .init(minWidth: 1280, maxWidth: 1920, step: 2))
+        )
+        let editor = ProfileEditor(saved: saved, display: Self.display())
         editor.defaultSize = .size(Self.size(1536, 864))
-        editor.includeUnevenSizes = false
+        editor.includeOddSizes = false
         #expect(editor.defaultSize == .automatic && editor.draft.targetDefaultPPMM == nil)
 
-        // Picking an even default size survives toggling off uneven sizes,
-        // and picking 1680x945 (off step 2) drops when uneven sizes are re-enabled.
+        // Picking an even default size survives toggling off odd sizes,
+        // and picking 1680x945 (off step 2) drops when odd sizes are re-enabled.
         editor.defaultSize = .size(Self.size(1680, 945))
-        editor.includeUnevenSizes = true
+        editor.includeOddSizes = true
         #expect(editor.defaultSize == .automatic && editor.draft.targetDefaultPPMM == nil)
     }
 
-    @Test func unevenToggleIsHiddenWithoutCandidatesOrRange() {
+    @Test func includeOddSizesToggleIsHiddenWithoutCandidatesOrRange() {
         // Unknown native size: no candidates.
         let unknown = ProfileEditor(saved: nil, display: Self.display(native: nil))
-        #expect(!unknown.showsIncludeUnevenSizes)
+        #expect(!unknown.showsIncludeOddSizes)
 
         // Extra-only profile: candidates exist, but no aspect-ratio range.
         let extraOnly = DisplayProfile(
@@ -597,8 +620,8 @@ struct ProfileEditorTests {
             sizes: .init(extra: [Self.size(1600, 900)])
         )
         let extraEditor = ProfileEditor(saved: extraOnly, display: Self.display())
-        #expect(!extraEditor.candidateSizes.isEmpty && !extraEditor.showsIncludeUnevenSizes)
-        extraEditor.includeUnevenSizes = false
+        #expect(!extraEditor.candidateSizes.isEmpty && !extraEditor.showsIncludeOddSizes)
+        extraEditor.includeOddSizes = false
         #expect(extraEditor.draft == extraOnly && !extraEditor.isDirty)
     }
 }

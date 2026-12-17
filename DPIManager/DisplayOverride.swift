@@ -50,6 +50,14 @@ struct PixelSize: Hashable {
         return axis.native / Self.gcd(2 * axis.looksLike, axis.native) <= 4
     }
 
+    /// True when `width / height` differs from `native`'s by at most `tolerance` (default 1%).
+    func matchesAspectRatio(of native: PixelSize, tolerance: Double = 0.01) -> Bool {
+        guard width > 0, height > 0, native.width > 0, native.height > 0 else { return false }
+        let ratio = Double(width) / Double(height)
+        let nativeRatio = Double(native.width) / Double(native.height)
+        return abs(ratio - nativeRatio) / nativeRatio <= tolerance
+    }
+
     static func gcd<T: BinaryInteger>(_ a: T, _ b: T) -> T {
         b == 0 ? a : gcd(b, a % b)
     }

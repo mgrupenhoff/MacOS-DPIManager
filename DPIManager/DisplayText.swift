@@ -3,12 +3,12 @@ import Foundation
 /// The wording the window uses for models' values, kept out of the views so it can be tested.
 
 extension PixelSize {
-    /// `1600×900 · 1.20 px/pt · even`, `1296×729 · 1.48 px/pt`, or `1296×729` when `native` is nil.
+    /// `1600×900 · 1.20 px/pt`, `1296×729 · 1.48 px/pt · odd`, or `1296×729` when `native` is nil.
     /// Uses the limiting axis (smallest native pixels per point) for both `px/pt` and `scalesEvenly(on:)`.
     func displayText(native: PixelSize?) -> String {
         guard let native, let axis = limitingAxis(against: native) else { return displayText }
         let sharpness = String(format: "%.2f px/pt", Double(axis.native) / Double(axis.looksLike))
-        return scalesEvenly(on: native) ? "\(displayText) · \(sharpness) · even" : "\(displayText) · \(sharpness)"
+        return scalesEvenly(on: native) ? "\(displayText) · \(sharpness)" : "\(displayText) · \(sharpness) · odd"
     }
 }
 
@@ -29,16 +29,27 @@ extension DisplayOverride.Variant {
 }
 
 extension Int {
-    /// "1 size", "21 sizes".
+    /// "1 size", "5 sizes".
     func counted(_ noun: String) -> String {
         "\(self) \(noun)\(self == 1 ? "" : "s")"
     }
 }
 
 extension DisplayMode {
-    /// "1600×900 HiDPI · 60 Hz", without the rate when the mode doesn't report one.
-    var displayText: String {
-        text(size: pointSize.displayText, rateSeparator: " · ")
+    /// `1600×900 · 3200×1800 px · 60 Hz · HiDPI · default · in use`, with each mark as it applies.
+    func listLine(current: DisplayMode?) -> String {
+        [
+            pointSize.displayText,
+            "\(pixelSize.displayText) px",
+            refreshRateText,
+            isHiDPI ? "HiDPI" : nil,
+            isNative ? "native" : nil,
+            isDefault ? "default" : nil,
+            isUsableForDesktop ? nil : "not for desktop",
+            current.map(isSameMode) == true ? "in use" : nil,
+        ]
+        .compactMap { $0 }
+        .joined(separator: " · ")
     }
 }
 
@@ -67,9 +78,9 @@ extension AppModel.SavedStatus {
 }
 
 extension Display {
-    /// "Native 1920×1080 · Now 1600×900 HiDPI · 60 Hz", as far as it's known.
+    /// "Native 1920×1080 · 60 Hz", as far as it's known.
     var modeLine: String {
-        [nativeSize.map { "Native \($0.displayText)" }, currentMode.map { "Now \($0.displayText)" }]
+        [nativeSize.map { "Native \($0.displayText)" }, currentMode?.refreshRateText]
             .compactMap { $0 }
             .joined(separator: " · ")
     }
@@ -81,6 +92,31 @@ extension AppModel {
         [editor(for: display)?.isDirty == true ? "edited" : nil, display.isMain ? "main display" : nil]
             .compactMap { $0 }
             .joined(separator: " · ")
+    }
+
+    /// "Keep 1680×945? Reverting in 15 s", or "Keep 1680×945 on PM161Q J? Reverting in 15 s"
+    /// when `displayName` is set; clamped at 0 s once the deadline passes.
+    static func revertPrompt(size: PixelSize, displayName: String? = nil, secondsLeft: Int) -> String {
+        let target = displayName.map { "\(size.displayText) on \($0)" } ?? size.displayText
+        return "Keep \(target)? Reverting in \(max(0, secondsLeft)) s"
+    }
+}
+
+extension SharpSizeRow {
+    static let notOfferedText = "Installed, but macOS doesn't offer this size sharp on this monitor. If you just installed it, replug the monitor."
+}
+
+extension SharpSizes {
+    static let heading = "Choose a sharp size"
+    static let subtitle = "Sizes macOS offers this monitor right now. Click one to use it."
+    static let emptyText = "No sharp sizes yet. Add sizes below and install them."
+    static let mirroredText = "Switching sizes is off while this display mirrors another."
+
+    /// "Show odd sizes (2)" when odd rows are hidden, "Hide odd sizes" when revealed,
+    /// or nil when there are no odd rows to toggle.
+    var oddSizesToggleText: String? {
+        if hiddenOddCount > 0 { return "Show odd sizes (\(hiddenOddCount))" }
+        return hasToggleableOdd ? "Hide odd sizes" : nil
     }
 }
 
@@ -95,7 +131,10 @@ extension ProfileEditor.DefaultSize {
 }
 
 extension ProfileEditor {
-    /// "21 sizes: 1280×720 … 1920×1080".
+    static let sectionHeading = "Add sharp sizes"
+    static let sectionSubtitle = "Install an override to offer sizes that aren't in the list above."
+
+    /// "5 sizes: 1280×720 … 1920×1080".
     var sizesSummary: String {
         let sizes = resultingSizes
         let byDimension: (PixelSize, PixelSize) -> Bool = { ($0.width, $0.height) < ($1.width, $1.height) }

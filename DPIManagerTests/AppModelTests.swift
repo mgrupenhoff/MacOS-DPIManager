@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Foundation
 import Testing
@@ -10,9 +11,20 @@ struct AppModelTests {
     }
 
     private nonisolated static func display(id: CGDirectDisplayID, name: String, vendor: UInt32, product: UInt32,
-                                native: PixelSize? = size(1920, 1080), builtin: Bool = false) -> Display {
+                                native: PixelSize? = size(1920, 1080), builtin: Bool = false,
+                                currentMode: DisplayMode? = nil, modes: [DisplayMode] = [],
+                                isMirrored: Bool = false) -> Display {
         Display(id: id, vendorID: vendor, productID: product, name: name,
-                nativeSize: native, isBuiltin: builtin, isMain: false, currentMode: nil, physicalWidthMM: 344)
+                nativeSize: native, isBuiltin: builtin, isMain: false, currentMode: currentMode,
+                physicalWidthMM: 344, modes: modes, isMirrored: isMirrored)
+    }
+
+    private nonisolated static func hiDPI(_ width: UInt32, _ height: UInt32, rate: Double = 60) -> DisplayMode {
+        DisplayMode(pointSize: size(width, height), pixelSize: size(width * 2, height * 2), refreshRate: rate)
+    }
+
+    private nonisolated static func oneX(_ width: UInt32, _ height: UInt32, rate: Double = 60) -> DisplayMode {
+        DisplayMode(pointSize: size(width, height), pixelSize: size(width, height), refreshRate: rate)
     }
 
     private nonisolated static let builtin = display(id: 1, name: "Built-in", vendor: 0x610, product: 0xA050,
@@ -73,13 +85,80 @@ struct AppModelTests {
         init(_ displays: [Display]) { self.displays = displays }
     }
 
+    @MainActor private final class Clock {
+        var now: Date
+        init(_ now: Date) { self.now = now }
+    }
+
+    @MainActor private final class FakeModeSwitcher {
+        struct Call: Equatable {
+            let displayID: CGDirectDisplayID
+            let mode: DisplayMode
+        }
+
+        var calls: [Call] = []
+        var error: Error?
+        var onSwitch: ((CGDirectDisplayID, DisplayMode) -> Void)?
+
+        func setMode(_ displayID: CGDirectDisplayID, to mode: DisplayMode) throws {
+            calls.append(Call(displayID: displayID, mode: mode))
+            if let error { throw error }
+            onSwitch?(displayID, mode)
+        }
+    }
+
+    /// A controllable sleep fake for testing the revert timer without real delays.
+    private actor FakeSleep {
+        private(set) var delays: [TimeInterval] = []
+        private(set) var wasCancelled = false
+        private let immediate: Bool
+        private var started = false
+        private var startWaiters: [CheckedContinuation<Void, Never>] = []
+        private var cancelWaiters: [CheckedContinuation<Void, Never>] = []
+
+        init(immediate: Bool) {
+            self.immediate = immediate
+        }
+
+        func sleep(_ delay: TimeInterval) async throws {
+            delays.append(delay)
+            started = true
+            startWaiters.forEach { $0.resume() }
+            startWaiters = []
+            if immediate { return }
+            try await withTaskCancellationHandler {
+                try await Task.sleep(for: .seconds(600))
+            } onCancel: {
+                Task { await self.markCancelled() }
+            }
+        }
+
+        func waitUntilStarted() async {
+            if started { return }
+            await withCheckedContinuation { startWaiters.append($0) }
+        }
+
+        func waitUntilCancelled() async {
+            if wasCancelled { return }
+            await withCheckedContinuation { cancelWaiters.append($0) }
+        }
+
+        private func markCancelled() {
+            wasCancelled = true
+            cancelWaiters.forEach { $0.resume() }
+            cancelWaiters = []
+        }
+    }
+
     /// An AppModel over temp config and overrides roots. Nothing here touches /Library.
     @MainActor private final class Setup {
         let scratch: TempRoot
         let overrides: TempRoot
         let configURL: URL
         let runner: FakeRunner
+        let switcher = FakeModeSwitcher()
         private let source: DisplaySource
+        private let clock: Clock
         let model: AppModel
 
         var displays: [Display] {
@@ -87,26 +166,48 @@ struct AppModelTests {
             set { source.displays = newValue }
         }
 
+        var now: Date {
+            get { clock.now }
+            set { clock.now = newValue }
+        }
+
         var configData: Data? { try? Data(contentsOf: configURL) }
 
         init(displays: [Display] = [AppModelTests.builtin, AppModelTests.acer, AppModelTests.dell],
              config: String? = "config.json", displayResolutionEnabled: Bool? = true,
-             runner behavior: FakeRunner.Behavior = .execute, gate: Gate? = nil) throws {
+             runner behavior: FakeRunner.Behavior = .execute, gate: Gate? = nil,
+             now: Date = Date(timeIntervalSinceReferenceDate: 1_000),
+             sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }) throws {
             scratch = try TempRoot()
             overrides = try TempRoot()
             configURL = scratch.url.appendingPathComponent("config.json")
             let source = DisplaySource(displays)
             self.source = source
+            let clock = Clock(now)
+            self.clock = clock
             runner = FakeRunner(behavior, gate: gate, overrides: overrides.url, scratch: scratch.url)
             if let config {
                 try FileManager.default.copyItem(at: Fixtures.url(config), to: configURL)
             }
             let configURL = configURL
             let runner = runner
+            let switcher = switcher
+            switcher.onSwitch = { id, mode in
+                source.displays = source.displays.map { display in
+                    guard display.id == id else { return display }
+                    return AppModelTests.display(id: display.id, name: display.name, vendor: display.vendorID,
+                                                 product: display.productID, native: display.nativeSize,
+                                                 builtin: display.isBuiltin, currentMode: mode,
+                                                 modes: display.modes, isMirrored: display.isMirrored)
+                }
+            }
             model = AppModel(environment: .init(configURL: configURL, root: overrides.url,
                                                 displays: { source.displays },
                                                 displayResolutionEnabled: { displayResolutionEnabled },
-                                                runner: { try await runner.run($0) }))
+                                                runner: { try await runner.run($0) },
+                                                setMode: { try switcher.setMode($0, to: $1) },
+                                                now: { clock.now },
+                                                sleep: sleep))
             model.refresh()
         }
 
@@ -777,8 +878,8 @@ struct AppModelTests {
         try setup.overrides.install(installed.fileContents(), for: Self.acer)
         let preview = try #require(setup.model.preview(for: editor))
         #expect(preview.groups == [
-            .init(title: "Added sizes (1)", lines: ["1600×900 · 1.20 px/pt · even"]),
-            .init(title: "Removed sizes (1)", lines: ["1280×720 · 1.50 px/pt · even"]),
+            .init(title: "Added sizes (1)", lines: ["1600×900 · 1.20 px/pt"]),
+            .init(title: "Removed sizes (1)", lines: ["1280×720 · 1.50 px/pt"]),
         ])
     }
 
@@ -788,5 +889,348 @@ struct AppModelTests {
         setup.model.refresh()
         #expect(setup.model.preview(for: try setup.editor(Self.acer)) == nil)
         #expect(setup.model.preview(for: try setup.editor(Self.dell)) == nil)
+    }
+
+    // MARK: Sharp sizes and switching
+
+    @Test func installedSizesOnlyWhenTheSavedProfileIsInstalled() throws {
+        let acerMode = Self.hiDPI(1600, 900)
+        let dellMode = Self.hiDPI(2560, 1080)
+        let acer = Self.display(id: 2, name: "Acer", vendor: 0x472, product: 0xEAA,
+                                currentMode: acerMode, modes: [acerMode])
+        let dell = Self.display(id: 3, name: "Dell", vendor: 0x10AC, product: 0xA132,
+                                native: Self.size(3440, 1440), currentMode: dellMode, modes: [dellMode])
+        let other = Self.display(id: 4, name: "Other", vendor: 0x1234, product: 0x5678,
+                                 currentMode: acerMode, modes: [acerMode])
+        let fresh = Self.display(id: 5, name: "New", vendor: 1, product: 2,
+                                 currentMode: acerMode, modes: [acerMode])
+
+        let setup = try Setup(displays: [acer, dell, other, fresh])
+        try setup.installFixture("acer.plist", for: acer)
+        try setup.installFixture("dell-preset-3440x1440.plist", for: dell)
+        try setup.installFixture("acer.plist", for: other)
+        setup.model.refresh()
+
+        #expect(setup.model.savedStatus(for: acer) == .current)
+        let savedSizes = try #require(try setup.editor(acer).saved?.resolvedSizes())
+        let acerRows = setup.model.sharpSizes(for: acer).rows
+        #expect(acerRows.map(\.size) == savedSizes.sorted { ($0.width, $0.height) < ($1.width, $1.height) })
+        #expect(acerRows.filter { $0.mode != nil } == [SharpSizeRow(size: Self.size(1600, 900), mode: acerMode, isCurrent: true)])
+        #expect(acerRows.filter { $0.mode == nil }.count == savedSizes.count - 1)
+
+        #expect(setup.model.savedStatus(for: dell) == .differs)
+        #expect(setup.model.sharpSizes(for: dell).rows == [SharpSizeRow(size: Self.size(2560, 1080), mode: dellMode, isCurrent: true)])
+
+        #expect(setup.model.savedStatus(for: other) == .unmanaged)
+        #expect(setup.model.sharpSizes(for: other).rows == [SharpSizeRow(size: Self.size(1600, 900), mode: acerMode, isCurrent: true)])
+
+        #expect(setup.model.savedStatus(for: fresh) == .notInstalled)
+        #expect(setup.model.sharpSizes(for: fresh).rows == [SharpSizeRow(size: Self.size(1600, 900), mode: acerMode, isCurrent: true)])
+    }
+
+    @Test func sharpSizesFiltersByNativeShapeAndIncludeOdd() throws {
+        let mode800 = Self.hiDPI(800, 600)
+        let mode1296 = Self.hiDPI(1296, 729)
+        let mode1600 = Self.hiDPI(1600, 900)
+        let acer = Self.display(id: 2, name: "Acer", vendor: 0x472, product: 0xEAA,
+                                currentMode: mode1600, modes: [mode800, mode1296, mode1600])
+        let setup = try Setup(displays: [acer], config: nil)
+
+        let defaultList = setup.model.sharpSizes(for: acer)
+        #expect(defaultList.rows == [SharpSizeRow(size: Self.size(1600, 900), mode: mode1600, isCurrent: true)])
+        #expect(defaultList.hiddenOddCount == 1 && defaultList.hasToggleableOdd)
+
+        let withOdd = setup.model.sharpSizes(for: acer, includeOdd: true)
+        #expect(withOdd.rows == [
+            SharpSizeRow(size: Self.size(1296, 729), mode: mode1296, isCurrent: false),
+            SharpSizeRow(size: Self.size(1600, 900), mode: mode1600, isCurrent: true),
+        ])
+        #expect(withOdd.hiddenOddCount == 0 && withOdd.hasToggleableOdd)
+    }
+
+    @Test func installedSizesRequireATwoXVariant() throws {
+        let acerMode = Self.hiDPI(1600, 900)
+        let acer = Self.display(id: 2, name: "Acer", vendor: 0x472, product: 0xEAA,
+                                currentMode: acerMode, modes: [acerMode])
+        let sizes = DisplayProfile.Sizes(extra: [Self.size(1280, 720), Self.size(1600, 900), Self.size(1920, 1080)])
+        let oneXOnly = DisplayProfile(vendorID: 0x472, productID: 0xEAA, nativeSize: Self.size(1920, 1080),
+                                      sizes: sizes, variants: [DisplayOverride.Variant(scale: 1, flags: [])])
+        let setup = try Setup(displays: [acer], config: nil)
+        try ProfileConfig(displays: [oneXOnly]).save(to: setup.configURL)
+        try setup.overrides.install(oneXOnly.fileContents(), for: acer)
+        setup.model.refresh()
+
+        #expect(setup.model.savedStatus(for: acer) == .current)
+        #expect(setup.model.sharpSizes(for: acer).rows == [
+            SharpSizeRow(size: Self.size(1600, 900), mode: acerMode, isCurrent: true),
+        ])
+
+        // A flagged 2x variant still marks unoffered installed sizes.
+        let flaggedTwoX = DisplayProfile(vendorID: 0x472, productID: 0xEAA, nativeSize: Self.size(1920, 1080),
+                                         sizes: sizes, variants: [DisplayOverride.Variant(scale: 2, flags: [0x9, 0x200000])])
+        try ProfileConfig(displays: [flaggedTwoX]).save(to: setup.configURL)
+        try setup.overrides.install(flaggedTwoX.fileContents(), for: acer)
+        setup.model.refresh()
+
+        #expect(setup.model.savedStatus(for: acer) == .current)
+        #expect(setup.model.sharpSizes(for: acer).rows == [
+            SharpSizeRow(size: Self.size(1280, 720), mode: nil, isCurrent: false),
+            SharpSizeRow(size: Self.size(1600, 900), mode: acerMode, isCurrent: true),
+            SharpSizeRow(size: Self.size(1920, 1080), mode: nil, isCurrent: false),
+        ])
+    }
+
+    @Test func switchSetsPendingAndKeepClearsIt() throws {
+        let mode1600 = Self.hiDPI(1600, 900)
+        let mode1680 = Self.hiDPI(1680, 945)
+        let acer = Self.display(id: 2, name: "Acer", vendor: 0x472, product: 0xEAA,
+                                currentMode: mode1600, modes: [mode1600, mode1680])
+        let setup = try Setup(displays: [acer])
+
+        setup.model.switchMode(acer, to: mode1680)
+
+        #expect(setup.switcher.calls == [.init(displayID: acer.id, mode: mode1680)])
+        #expect(setup.model.pendingSwitch == PendingSwitch(
+            displayID: acer.id,
+            displayName: acer.name,
+            previous: mode1600,
+            new: mode1680,
+            deadline: setup.now.addingTimeInterval(AppModel.revertDelay)
+        ))
+        #expect(AppModel.revertDelay == 15)
+        #expect(setup.model.displays.first { $0.id == acer.id }?.currentMode == mode1680)
+
+        setup.model.keepSwitch()
+        #expect(setup.model.pendingSwitch == nil)
+        #expect(setup.switcher.calls.count == 1)
+    }
+
+    @Test func revertSwitchesBack() throws {
+        let nativeOneX = Self.oneX(1920, 1080)
+        let mode1600 = Self.hiDPI(1600, 900)
+        let acer = Self.display(id: 2, name: "Acer", vendor: 0x472, product: 0xEAA,
+                                currentMode: nativeOneX, modes: [mode1600, nativeOneX])
+        let setup = try Setup(displays: [acer])
+
+        #expect(setup.model.sharpSizes(for: acer).rows.allSatisfy { !$0.isCurrent })
+        setup.model.switchMode(acer, to: mode1600)
+        #expect(setup.model.pendingSwitch?.previous == nativeOneX)
+
+        setup.model.revertSwitch()
+        #expect(setup.switcher.calls == [
+            .init(displayID: acer.id, mode: mode1600),
+            .init(displayID: acer.id, mode: nativeOneX),
+        ])
+        #expect(setup.model.pendingSwitch == nil)
+        #expect(setup.model.displays.first { $0.id == acer.id }?.currentMode == nativeOneX)
+    }
+
+    @Test func revertIfStillIgnoresAStaleSwitch() throws {
+        let mode1440 = Self.hiDPI(1440, 810)
+        let mode1600 = Self.hiDPI(1600, 900)
+        let mode1680 = Self.hiDPI(1680, 945)
+        let acer = Self.display(id: 2, name: "Acer", vendor: 0x472, product: 0xEAA,
+                                currentMode: mode1600, modes: [mode1440, mode1600, mode1680])
+        let setup = try Setup(displays: [acer])
+
+        setup.model.switchMode(acer, to: mode1680)
+        let first = try #require(setup.model.pendingSwitch)
+        setup.model.keepSwitch()
+
+        setup.model.revertSwitch(ifStill: first)
+        #expect(setup.switcher.calls.count == 1)
+        #expect(setup.model.pendingSwitch == nil)
+
+        setup.now = setup.now.addingTimeInterval(1)
+        let updatedAcer = try #require(setup.model.displays.first)
+        setup.model.switchMode(updatedAcer, to: mode1440)
+        let second = try #require(setup.model.pendingSwitch)
+
+        setup.model.revertSwitch(ifStill: first)
+        #expect(setup.switcher.calls.count == 2)
+        #expect(setup.model.pendingSwitch == second)
+
+        setup.model.revertSwitch(ifStill: second)
+        #expect(setup.switcher.calls.count == 3)
+        #expect(setup.switcher.calls.last == .init(displayID: acer.id, mode: mode1680))
+        #expect(setup.model.pendingSwitch == nil)
+    }
+
+    @Test func failedSwitchShowsErrorAndChangesNothing() throws {
+        let mode1600 = Self.hiDPI(1600, 900)
+        let mode1680 = Self.hiDPI(1680, 945)
+        let acer = Self.display(id: 2, name: "Acer", vendor: 0x472, product: 0xEAA,
+                                currentMode: mode1600, modes: [mode1600, mode1680])
+        let secondAcer = Self.display(id: 9, name: "Acer", vendor: 0x472, product: 0xEAA,
+                                      currentMode: mode1600, modes: [mode1600, mode1680])
+        let setup = try Setup(displays: [acer, secondAcer])
+        setup.switcher.error = DisplayModeError.failed(-1)
+
+        setup.model.switchMode(acer, to: mode1680)
+        #expect(setup.model.modeError(for: acer) == DisplayModeError.failed(-1).localizedDescription)
+        #expect(setup.model.modeError(for: secondAcer) == nil)
+        #expect(setup.model.pendingSwitch == nil)
+
+        setup.switcher.error = nil
+        setup.model.switchMode(acer, to: mode1680)
+        #expect(setup.model.modeError(for: acer) == nil)
+        #expect(setup.model.pendingSwitch?.new == mode1680)
+    }
+
+    @Test func failedRevertReportsSwitchBackError() throws {
+        let mode1600 = Self.hiDPI(1600, 900)
+        let mode1680 = Self.hiDPI(1680, 945)
+        let acer = Self.display(id: 2, name: "Acer", vendor: 0x472, product: 0xEAA,
+                                currentMode: mode1600, modes: [mode1600, mode1680])
+        let setup = try Setup(displays: [acer])
+
+        setup.model.switchMode(acer, to: mode1680)
+        setup.switcher.error = DisplayModeError.notAvailable
+        setup.model.revertSwitch()
+
+        #expect(setup.model.pendingSwitch == nil)
+        #expect(setup.model.modeError(for: acer)
+                == "Couldn't switch back: That size is no longer available on this display.")
+    }
+
+    @Test func revertForAMissingDisplayClearsQuietly() throws {
+        let mode1600 = Self.hiDPI(1600, 900)
+        let mode1680 = Self.hiDPI(1680, 945)
+        let acer = Self.display(id: 2, name: "Acer", vendor: 0x472, product: 0xEAA,
+                                currentMode: mode1600, modes: [mode1600, mode1680])
+        let setup = try Setup(displays: [Self.builtin, acer])
+
+        setup.model.switchMode(acer, to: mode1680)
+        #expect(setup.model.pendingSwitch != nil)
+
+        setup.displays = [Self.builtin]
+        setup.switcher.error = DisplayModeError.notAvailable
+        setup.model.revertSwitch()
+
+        #expect(setup.model.pendingSwitch == nil)
+        #expect(setup.model.modeError(for: acer) == nil)
+    }
+
+    @Test func refreshClearsPendingSwitchWhenDisplayDisconnects() async throws {
+        let mode1600 = Self.hiDPI(1600, 900)
+        let mode1680 = Self.hiDPI(1680, 945)
+        let dellMode = Self.hiDPI(2560, 1080)
+        let acer = Self.display(id: 2, name: "PM161Q J", vendor: 0x472, product: 0xEAA,
+                                currentMode: mode1600, modes: [mode1600, mode1680])
+        let dell = Self.display(id: 3, name: "Dell", vendor: 0x10AC, product: 0xA132,
+                                native: Self.size(3440, 1440), currentMode: dellMode, modes: [dellMode])
+        let sleeper = FakeSleep(immediate: false)
+        let setup = try Setup(displays: [Self.builtin, acer, dell], sleep: { try await sleeper.sleep($0) })
+
+        setup.model.switchMode(acer, to: mode1680)
+        await sleeper.waitUntilStarted()
+        #expect(setup.model.pendingSwitch?.displayName == "PM161Q J")
+        #expect(!setup.model.canSwitch(dell))
+
+        setup.displays = [Self.builtin, dell]
+        setup.model.refresh()
+        await sleeper.waitUntilCancelled()
+
+        #expect(setup.model.pendingSwitch == nil)
+        #expect(setup.switcher.calls.count == 1)
+        #expect(setup.model.modeError(for: acer) == nil)
+        #expect(setup.model.canSwitch(dell))
+        #expect(await sleeper.wasCancelled)
+    }
+
+    @Test func noSwitchingWhileMirroredOrPending() throws {
+        let mode1600 = Self.hiDPI(1600, 900)
+        let mode1680 = Self.hiDPI(1680, 945)
+        let dellModeA = Self.hiDPI(2560, 1080)
+        let dellModeB = Self.hiDPI(3072, 1286)
+        let mirroredAcer = Self.display(id: 2, name: "Acer", vendor: 0x472, product: 0xEAA,
+                                        currentMode: mode1600, modes: [mode1600, mode1680], isMirrored: true)
+        let dell = Self.display(id: 3, name: "Dell", vendor: 0x10AC, product: 0xA132,
+                                native: Self.size(3440, 1440), currentMode: dellModeA,
+                                modes: [dellModeA, dellModeB])
+        let noCurrentMode = Self.display(id: 4, name: "NoMode", vendor: 0x1234, product: 0x5678,
+                                         currentMode: nil, modes: [mode1600, mode1680])
+        let setup = try Setup(displays: [mirroredAcer, dell, noCurrentMode])
+
+        #expect(!setup.model.canSwitch(mirroredAcer))
+        #expect(!setup.model.canSwitch(noCurrentMode))
+        #expect(setup.model.canSwitch(dell))
+
+        setup.model.switchMode(mirroredAcer, to: mode1680)
+        #expect(setup.switcher.calls.isEmpty)
+        #expect(setup.model.pendingSwitch == nil)
+
+        setup.model.switchMode(dell, to: dellModeB)
+        #expect(setup.model.pendingSwitch?.new == dellModeB)
+        #expect(!setup.model.canSwitch(dell))
+
+        setup.model.switchMode(dell, to: dellModeA)
+        #expect(setup.switcher.calls.count == 1)
+        #expect(setup.model.pendingSwitch?.new == dellModeB)
+    }
+
+    @Test func timeoutRevertsPendingSwitch() async throws {
+        let mode1600 = Self.hiDPI(1600, 900)
+        let mode1680 = Self.hiDPI(1680, 945)
+        let acer = Self.display(id: 2, name: "Acer", vendor: 0x472, product: 0xEAA,
+                                currentMode: mode1600, modes: [mode1600, mode1680])
+        let sleeper = FakeSleep(immediate: true)
+        let setup = try Setup(displays: [acer], sleep: { try await sleeper.sleep($0) })
+
+        await withCheckedContinuation { done in
+            let original = setup.switcher.onSwitch
+            setup.switcher.onSwitch = { id, mode in
+                original?(id, mode)
+                if setup.switcher.calls.count == 2 { done.resume() }
+            }
+            setup.model.switchMode(acer, to: mode1680)
+        }
+
+        #expect(await sleeper.delays == [AppModel.revertDelay])
+        #expect(setup.switcher.calls == [
+            .init(displayID: acer.id, mode: mode1680),
+            .init(displayID: acer.id, mode: mode1600),
+        ])
+        #expect(setup.model.pendingSwitch == nil)
+        #expect(setup.model.displays.first { $0.id == acer.id }?.currentMode == mode1600)
+    }
+
+    @Test func keepBeforeTimeoutCancelsRevertTask() async throws {
+        let mode1600 = Self.hiDPI(1600, 900)
+        let mode1680 = Self.hiDPI(1680, 945)
+        let acer = Self.display(id: 2, name: "Acer", vendor: 0x472, product: 0xEAA,
+                                currentMode: mode1600, modes: [mode1600, mode1680])
+        let sleeper = FakeSleep(immediate: false)
+        let setup = try Setup(displays: [acer], sleep: { try await sleeper.sleep($0) })
+
+        setup.model.switchMode(acer, to: mode1680)
+        await sleeper.waitUntilStarted()
+
+        setup.model.keepSwitch()
+        await sleeper.waitUntilCancelled()
+
+        #expect(await sleeper.wasCancelled)
+        #expect(setup.model.pendingSwitch == nil)
+        #expect(setup.switcher.calls == [.init(displayID: acer.id, mode: mode1680)])
+        #expect(setup.model.displays.first { $0.id == acer.id }?.currentMode == mode1680)
+    }
+
+    @Test func appDelegateRevertsPendingSwitchOnTerminate() throws {
+        let mode1600 = Self.hiDPI(1600, 900)
+        let mode1680 = Self.hiDPI(1680, 945)
+        let acer = Self.display(id: 2, name: "Acer", vendor: 0x472, product: 0xEAA,
+                                currentMode: mode1600, modes: [mode1600, mode1680])
+        let setup = try Setup(displays: [acer])
+        let delegate = AppDelegate(model: setup.model)
+
+        setup.model.switchMode(acer, to: mode1680)
+        #expect(setup.model.pendingSwitch != nil)
+
+        delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
+        #expect(setup.model.pendingSwitch == nil)
+        #expect(setup.switcher.calls == [
+            .init(displayID: acer.id, mode: mode1680),
+            .init(displayID: acer.id, mode: mode1600),
+        ])
     }
 }

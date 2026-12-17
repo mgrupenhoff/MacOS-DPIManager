@@ -9,7 +9,7 @@ struct SizesSection: View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 4) {
                 SectionLabel("Sizes (looks like, sharp HiDPI)")
-                Caption("px/pt is native pixels per point: higher is sharper text and a bigger interface. 'even' marks sizes macOS scales by a simple ratio, which tends to look more uniform.")
+                Caption("px/pt is native pixels per point: higher is sharper text and a bigger interface. 'odd' marks sizes macOS scales by an uneven ratio, which can look less uniform.")
             }
             if !editor.candidateSizes.isEmpty {
                 // Side by side when they fit; the annotated sizes make them too wide for a narrow window.
@@ -17,9 +17,9 @@ struct SizesSection: View {
                     HStack(spacing: 14) { pickers }
                     VStack(alignment: .leading, spacing: 8) { pickers }
                 }
-                if editor.showsIncludeUnevenSizes {
+                if editor.showsIncludeOddSizes {
                     VStack(alignment: .leading, spacing: 3) {
-                        Toggle("Include sizes that don't scale evenly", isOn: $editor.includeUnevenSizes)
+                        Toggle("Include odd sizes", isOn: $editor.includeOddSizes)
                             .toggleStyle(.checkbox)
                             .font(.system(size: 12))
                             .foregroundStyle(Theme.textPrimary)

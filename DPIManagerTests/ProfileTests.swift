@@ -132,13 +132,23 @@ struct ProfileTests {
                     pixelSize: PixelSize(width: width * 2, height: height * 2), refreshRate: 60)
     }
 
+    @Test func defaultProfileExcludesOddSizes() throws {
+        let acer = Self.display(name: "Acer", vendor: 0x472, product: 0xEAA, native: PixelSize(width: 1920, height: 1080))
+        let profile = try #require(DisplayProfile.defaultProfile(for: acer))
+        #expect(profile.sizes?.aspectRatio?.evenOnly == true)
+        #expect(try profile.resolvedSizes().map(\.description) == [
+            "1280x720", "1440x810", "1600x900", "1680x945", "1920x1080",
+        ])
+    }
+
     @Test func defaultForAcer() throws {
         let acer = Self.display(name: "Acer", vendor: 0x472, product: 0xEAA, native: PixelSize(width: 1920, height: 1080),
                                 current: Self.hiDPI(1600, 900), widthMM: 344)
         let profile = try #require(DisplayProfile.defaultProfile(for: acer))
         let sizes = try profile.resolvedSizes()
         #expect(profile.sizes?.aspectRatio?.step == 2)
-        #expect(sizes.count == 21)
+        #expect(profile.sizes?.aspectRatio?.evenOnly == true)
+        #expect(sizes.count == 5)
         #expect(sizes.first?.description == "1280x720" && sizes.last?.description == "1920x1080")
         #expect(sizes.contains(PixelSize(width: 1600, height: 900)))
         #expect(profile.variants == nil)
@@ -151,9 +161,10 @@ struct ProfileTests {
         let profile = try #require(DisplayProfile.defaultProfile(for: dell))
         #expect(profile.sizes?.aspectRatio?.maxWidth == 3053)
         #expect(profile.sizes?.aspectRatio?.step == 1)
+        #expect(profile.sizes?.aspectRatio?.evenOnly == true)
         let sizes = try profile.resolvedSizes()
-        // Two thirds of 3053 is 2035.3; the first multiple of 43 at or above it is 43 * 48.
-        #expect(sizes.first?.width == 43 * 48 && sizes.last?.width == 3053)
+        // Two thirds of 3053 is 2035.3; the even 43:18 sizes from 43 * 48 (2064) up to 3053.
+        #expect(sizes.map(\.description) == ["2150x900", "2580x1080", "3010x1260"])
         #expect(sizes.allSatisfy { $0.width % 43 == 0 && $0.height == $0.width / 43 * 18 })
         let targetPPMM = try #require(profile.targetDefaultPPMM)
         #expect(abs(targetPPMM - 5160.0 / 799.0) < 0.001)
@@ -161,22 +172,26 @@ struct ProfileTests {
 
     @Test func defaultForWideAndFinePanels() throws {
         for (width, height) in [(5120, 2880), (3000, 2000), (1920, 1200), (1366, 768)] as [(UInt32, UInt32)] {
-            let panel = Self.display(name: "Panel", vendor: 1, product: 2, native: PixelSize(width: width, height: height))
+            let native = PixelSize(width: width, height: height)
+            let panel = Self.display(name: "Panel", vendor: 1, product: 2, native: native)
             let profile = try #require(DisplayProfile.defaultProfile(for: panel))
             let sizes = try profile.resolvedSizes()
             #expect(!sizes.isEmpty && sizes.count <= 40, "\(width)x\(height): \(sizes.count) sizes")
             let largest = try #require(sizes.last)
+            let maxWidth = try #require(profile.sizes?.aspectRatio?.maxWidth)
             #expect(largest.width <= DisplayProfile.maxBackingWidth / 2)
             #expect(sizes == sizes.sorted { $0.width < $1.width })
-            #expect(largest.width == profile.sizes?.aspectRatio?.maxWidth)
-            #expect(try #require(sizes.first).width * 3 >= largest.width * 2)
+            #expect(largest.width <= maxWidth)
+            #expect(try #require(sizes.first).width * 3 >= maxWidth * 2)
+            #expect(sizes.allSatisfy { $0.scalesEvenly(on: native) })
         }
     }
 
     @Test func noDefaultPPMMForNonHiDPIOrUnlistedMode() throws {
         let native = PixelSize(width: 1920, height: 1080)
         let oneX = DisplayMode(pointSize: native, pixelSize: native, refreshRate: 60)
-        for mode in [oneX, Self.hiDPI(1680, 945)] {
+        // 1536x864 is odd (excluded by evenOnly); 1024x576 is below minWidth.
+        for mode in [oneX, Self.hiDPI(1536, 864), Self.hiDPI(1024, 576)] {
             let panel = Self.display(name: "Acer", vendor: 1, product: 2, native: native, current: mode, widthMM: 344)
             #expect(try #require(DisplayProfile.defaultProfile(for: panel)).targetDefaultPPMM == nil)
         }

@@ -34,11 +34,59 @@ struct DisplayTextTests {
         ])
     }
 
-    @Test func modeText() {
-        let hiDPI = DisplayMode(pointSize: Self.size(1600, 900), pixelSize: Self.size(3200, 1800), refreshRate: 59.94)
-        #expect(hiDPI.displayText == "1600×900 HiDPI · 60 Hz")
-        let plain = DisplayMode(pointSize: Self.size(1920, 1080), pixelSize: Self.size(1920, 1080), refreshRate: 0)
-        #expect(plain.displayText == "1920×1080")
+    @Test func allModesLine() {
+        let native = Self.size(1920, 1080)
+        let hiDPI = DisplayMode(pointSize: Self.size(1600, 900), pixelSize: Self.size(3200, 1800),
+                                refreshRate: 60, isDefault: true)
+        #expect(hiDPI.listLine(current: hiDPI)
+                == "1600×900 · 3200×1800 px · 60 Hz · HiDPI · default · in use")
+
+        let nativeOneX = DisplayMode(pointSize: native, pixelSize: native, refreshRate: 60, isNative: true)
+        #expect(nativeOneX.listLine(current: hiDPI)
+                == "1920×1080 · 1920×1080 px · 60 Hz · native")
+
+        let unusable = DisplayMode(pointSize: native, pixelSize: Self.size(3840, 2160),
+                                   refreshRate: 60, isUsableForDesktop: false)
+        #expect(unusable.listLine(current: hiDPI)
+                == "1920×1080 · 3840×2160 px · 60 Hz · HiDPI · not for desktop")
+
+        let noRate = DisplayMode(pointSize: native, pixelSize: native, refreshRate: 0, isNative: true)
+        #expect(noRate.listLine(current: nil) == "1920×1080 · 1920×1080 px · native")
+
+        // When both modes have ioDisplayModeID, only the exact ID is marked in use.
+        let id5994 = DisplayMode(pointSize: Self.size(1600, 900), pixelSize: Self.size(3200, 1800),
+                                 refreshRate: 59.94, ioDisplayModeID: 10)
+        let id60 = DisplayMode(pointSize: Self.size(1600, 900), pixelSize: Self.size(3200, 1800),
+                               refreshRate: 60.0, ioDisplayModeID: 11)
+        #expect(id5994.listLine(current: id5994) == "1600×900 · 3200×1800 px · 60 Hz · HiDPI · in use")
+        #expect(id60.listLine(current: id5994) == "1600×900 · 3200×1800 px · 60 Hz · HiDPI")
+    }
+
+    @Test func isSameModeComparesIDsWhenBothPresentElseValues() {
+        let base = DisplayMode(pointSize: Self.size(1600, 900), pixelSize: Self.size(3200, 1800),
+                               refreshRate: 60, isDefault: true)
+        let roundedAndFlagged = DisplayMode(pointSize: Self.size(1600, 900), pixelSize: Self.size(3200, 1800),
+                                            refreshRate: 59.94, isNative: true, isUsableForDesktop: false)
+        let otherRate = DisplayMode(pointSize: Self.size(1600, 900), pixelSize: Self.size(3200, 1800), refreshRate: 50)
+        let oneX = DisplayMode(pointSize: Self.size(1600, 900), pixelSize: Self.size(1600, 900), refreshRate: 60)
+        let otherSize = DisplayMode(pointSize: Self.size(1440, 810), pixelSize: Self.size(2880, 1620), refreshRate: 60)
+
+        #expect(base.isSameMode(as: roundedAndFlagged))
+        #expect(!base.isSameMode(as: otherRate))
+        #expect(!base.isSameMode(as: oneX))
+        #expect(!base.isSameMode(as: otherSize))
+
+        let id10 = DisplayMode(pointSize: Self.size(1600, 900), pixelSize: Self.size(3200, 1800),
+                               refreshRate: 59.94, ioDisplayModeID: 10)
+        let id10Again = DisplayMode(pointSize: Self.size(1600, 900), pixelSize: Self.size(3200, 1800),
+                                    refreshRate: 59.94, isDefault: true, ioDisplayModeID: 10)
+        let id11 = DisplayMode(pointSize: Self.size(1600, 900), pixelSize: Self.size(3200, 1800),
+                               refreshRate: 60.0, ioDisplayModeID: 11)
+        #expect(id10.isSameMode(as: id10Again))
+        #expect(!id10.isSameMode(as: id11))
+        // Nil on either side falls back to value comparison.
+        #expect(id10.isSameMode(as: base))
+        #expect(base.isSameMode(as: id11))
     }
 
     @Test func statusWordingSymbolsAndTooltips() {
@@ -58,14 +106,14 @@ struct DisplayTextTests {
     }
 
     @Test(arguments: [
-        (size(960, 540), "960×540 · 2.00 px/pt · even"),
-        (size(1280, 720), "1280×720 · 1.50 px/pt · even"),
-        (size(1296, 729), "1296×729 · 1.48 px/pt"),
-        (size(1440, 810), "1440×810 · 1.33 px/pt · even"),
-        (size(1536, 864), "1536×864 · 1.25 px/pt"),
-        (size(1600, 900), "1600×900 · 1.20 px/pt · even"),
-        (size(1680, 945), "1680×945 · 1.14 px/pt · even"),
-        (size(1920, 1080), "1920×1080 · 1.00 px/pt · even"),
+        (size(960, 540), "960×540 · 2.00 px/pt"),
+        (size(1280, 720), "1280×720 · 1.50 px/pt"),
+        (size(1296, 729), "1296×729 · 1.48 px/pt · odd"),
+        (size(1440, 810), "1440×810 · 1.33 px/pt"),
+        (size(1536, 864), "1536×864 · 1.25 px/pt · odd"),
+        (size(1600, 900), "1600×900 · 1.20 px/pt"),
+        (size(1680, 945), "1680×945 · 1.14 px/pt"),
+        (size(1920, 1080), "1920×1080 · 1.00 px/pt"),
     ])
     func sharpnessAnnotationsFor1080p(looksLike: PixelSize, expected: String) {
         #expect(looksLike.displayText(native: Self.size(1920, 1080)) == expected)
@@ -75,10 +123,10 @@ struct DisplayTextTests {
         let native = Self.size(1920, 1080)
         // Unknown native size gives the bare size.
         #expect(Self.size(1296, 729).displayText(native: nil) == "1296×729")
-        // Limiting axis is height (1080/1000 = 1.08 < 1920/1600 = 1.20); 2000/1080 = 50/27 (not even).
-        #expect(Self.size(1600, 1000).displayText(native: native) == "1600×1000 · 1.08 px/pt")
+        // Limiting axis is height (1080/1000 = 1.08 < 1920/1600 = 1.20); 2000/1080 = 50/27 (odd).
+        #expect(Self.size(1600, 1000).displayText(native: native) == "1600×1000 · 1.08 px/pt · odd")
         // Limiting axis is width (1920/2560 = 0.75 < 1080/1080 = 1.00); 5120/1920 = 8/3 (even).
-        #expect(Self.size(2560, 1080).displayText(native: native) == "2560×1080 · 0.75 px/pt · even")
+        #expect(Self.size(2560, 1080).displayText(native: native) == "2560×1080 · 0.75 px/pt")
     }
 
     @Test func defaultSizeLabels() {
@@ -94,7 +142,7 @@ struct DisplayTextTests {
 
     @Test func sizesSummary() {
         let editor = ProfileEditor(saved: nil, display: Self.display(native: Self.size(1920, 1080)))
-        #expect(editor.sizesSummary == "21 sizes: 1280×720 … 1920×1080")
+        #expect(editor.sizesSummary == "5 sizes: 1280×720 … 1920×1080")
         editor.smallest = Self.size(1920, 1080)
         #expect(editor.sizesSummary == "1 size: 1920×1080")
     }
@@ -106,9 +154,9 @@ struct DisplayTextTests {
     @Test func sizesSummaryUsesSmallestAndLargestWithExtraSizes() {
         let editor = ProfileEditor(saved: nil, display: Self.display(native: Self.size(1920, 1080)))
         editor.extraSizesText = "2560x1080, 1600x1000"
-        #expect(editor.sizesSummary == "23 sizes: 1280×720 … 2560×1080")
+        #expect(editor.sizesSummary == "7 sizes: 1280×720 … 2560×1080")
         editor.extraSizesText = "1600x1000"
-        #expect(editor.sizesSummary == "22 sizes: 1280×720 … 1920×1080")
+        #expect(editor.sizesSummary == "6 sizes: 1280×720 … 1920×1080")
 
         let extraOnly = DisplayProfile(vendorID: 0x472, productID: 0xEAA,
                                        sizes: .init(extra: [Self.size(1600, 1000), Self.size(1600, 900)]))
@@ -116,12 +164,16 @@ struct DisplayTextTests {
         #expect(extraEditor.sizesSummary == "2 sizes: 1600×900 … 1600×1000")
     }
 
-    @Test func modeLineNamesWhatIsKnown() {
+    @Test func modeLineWithoutNow() {
         let mode = DisplayMode(pointSize: Self.size(1600, 900), pixelSize: Self.size(3200, 1800), refreshRate: 60)
-        #expect(Self.display(native: Self.size(1920, 1080), current: mode).modeLine
-                == "Native 1920×1080 · Now 1600×900 HiDPI · 60 Hz")
-        #expect(Self.display(native: nil, current: mode).modeLine == "Now 1600×900 HiDPI · 60 Hz")
+        let fractional = DisplayMode(pointSize: Self.size(1600, 900), pixelSize: Self.size(3200, 1800), refreshRate: 59.94)
+        let noRate = DisplayMode(pointSize: Self.size(1600, 900), pixelSize: Self.size(3200, 1800), refreshRate: 0)
+        #expect(Self.display(native: Self.size(1920, 1080), current: mode).modeLine == "Native 1920×1080 · 60 Hz")
+        #expect(Self.display(native: Self.size(1920, 1080), current: fractional).modeLine == "Native 1920×1080 · 60 Hz")
+        #expect(Self.display(native: Self.size(1920, 1080), current: noRate).modeLine == "Native 1920×1080")
         #expect(Self.display(native: Self.size(1920, 1080)).modeLine == "Native 1920×1080")
+        #expect(Self.display(native: nil, current: mode).modeLine == "60 Hz")
+        #expect(Self.display(native: nil, current: nil).modeLine == "")
     }
 
     @Test func modeDescriptionKeepsItsFormat() {
@@ -142,5 +194,40 @@ struct DisplayTextTests {
         #expect(setup.tags(for: display) == "edited · main display")
         let other = Self.display(native: Self.size(1920, 1080))
         #expect(setup.tags(for: other) == "edited")
+    }
+
+    @Test func revertPromptCountsDown() {
+        let size = Self.size(1680, 945)
+        #expect(AppModel.revertPrompt(size: size, displayName: nil, secondsLeft: 15) == "Keep 1680×945? Reverting in 15 s")
+        #expect(AppModel.revertPrompt(size: size, displayName: nil, secondsLeft: 1) == "Keep 1680×945? Reverting in 1 s")
+        #expect(AppModel.revertPrompt(size: size, displayName: nil, secondsLeft: -2) == "Keep 1680×945? Reverting in 0 s")
+        #expect(AppModel.revertPrompt(size: size, displayName: "PM161Q J", secondsLeft: 15)
+                == "Keep 1680×945 on PM161Q J? Reverting in 15 s")
+        #expect(AppModel.revertPrompt(size: size, displayName: "PM161Q J", secondsLeft: 1)
+                == "Keep 1680×945 on PM161Q J? Reverting in 1 s")
+        #expect(AppModel.revertPrompt(size: size, displayName: "PM161Q J", secondsLeft: -2)
+                == "Keep 1680×945 on PM161Q J? Reverting in 0 s")
+    }
+
+    @Test func sharpSizesWording() {
+        #expect(SharpSizes.heading == "Choose a sharp size")
+        #expect(SharpSizes.subtitle == "Sizes macOS offers this monitor right now. Click one to use it.")
+        #expect(ProfileEditor.sectionHeading == "Add sharp sizes")
+        #expect(ProfileEditor.sectionSubtitle == "Install an override to offer sizes that aren't in the list above.")
+        #expect(SharpSizeRow.notOfferedText
+                == "Installed, but macOS doesn't offer this size sharp on this monitor. If you just installed it, replug the monitor.")
+        #expect(SharpSizes.emptyText == "No sharp sizes yet. Add sizes below and install them.")
+        #expect(SharpSizes.mirroredText == "Switching sizes is off while this display mirrors another.")
+        #expect(SharpSizes(rows: [], hiddenOddCount: 2, hasToggleableOdd: true).oddSizesToggleText == "Show odd sizes (2)")
+        #expect(SharpSizes(rows: [], hiddenOddCount: 1, hasToggleableOdd: true).oddSizesToggleText == "Show odd sizes (1)")
+        #expect(SharpSizes(rows: [], hiddenOddCount: 0, hasToggleableOdd: true).oddSizesToggleText == "Hide odd sizes")
+        #expect(SharpSizes(rows: [], hiddenOddCount: 0, hasToggleableOdd: false).oddSizesToggleText == nil)
+    }
+
+    @Test func displayModeErrorWording() {
+        #expect(DisplayModeError.notAvailable.localizedDescription
+                == "That size is no longer available on this display.")
+        #expect(DisplayModeError.failed(-1).localizedDescription
+                == "macOS couldn't switch the display mode (error -1).")
     }
 }
