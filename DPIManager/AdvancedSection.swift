@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Odd-size toggle, custom sizes, native size and the entries written per size.
+/// Custom sizes, native size and the entries written per size.
 /// Collapsed, but opened when the native size is unknown.
 struct AdvancedSection: View {
     @Bindable var editor: ProfileEditor
@@ -9,7 +9,6 @@ struct AdvancedSection: View {
     var body: some View {
         DisclosureGroup("Advanced", isExpanded: $isExpanded) {
             VStack(alignment: .leading, spacing: 18) {
-                if editor.checklist.hasOdd { oddSizes }
                 customSizes
                 nativeSize
                 entries
@@ -23,16 +22,6 @@ struct AdvancedSection: View {
         }
         .onChange(of: editor.needsNativeSize) { _, needs in
             if needs { isExpanded = true }
-        }
-    }
-
-    private var oddSizes: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Toggle(ProfileEditor.showOddSizesLabel, isOn: $editor.showsOddSizes)
-                .toggleStyle(.checkbox)
-                .font(.system(size: 12))
-                .foregroundStyle(Theme.textPrimary)
-            Caption(ProfileEditor.showOddSizesCaption)
         }
     }
 

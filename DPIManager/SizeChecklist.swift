@@ -22,15 +22,15 @@ struct SizeChecklist: Equatable {
     let hiddenRemovedOddCount: Int
     /// Whether any odd row exists to show or hide (drives showing the Advanced checkbox).
     let hasOdd: Bool
+    /// Odd rows left out while odd sizes are hidden, removed or not (`0` when shown).
+    var hiddenOddCount = 0
 
-    /// Exact-ratio sizes from half the native width up to the native width (capped at half the 2× backing limit).
-    static func grid(for native: PixelSize) -> Set<PixelSize> {
+    /// Exact-ratio sizes from half the native width up to the native width, keeping only those
+    /// whose 2× backing store fits `backingLimit`.
+    static func grid(for native: PixelSize, backingLimit: PixelSize) -> Set<PixelSize> {
         guard native.width > 0, native.height > 0 else { return [] }
-        return Set(PixelSize.aspectRatioSizes(
-            of: native,
-            minWidth: native.width / 2,
-            maxWidth: min(native.width, DisplayProfile.maxBackingWidth / 2)
-        ))
+        return Set(PixelSize.aspectRatioSizes(of: native, minWidth: native.width / 2, maxWidth: native.width)
+            .filter { $0.fitsHiDPI(within: backingLimit) })
     }
 
     static func make(
@@ -39,17 +39,19 @@ struct SizeChecklist: Equatable {
         modes: [DisplayMode],
         current: DisplayMode?,
         installedPixels: Set<PixelSize>?,
+        backingLimit: PixelSize,
         showOdd: Bool
     ) -> SizeChecklist {
         let offered = Dictionary(grouping: modes.filter {
             $0.isHiDPI && $0.isUsableForDesktop && $0.pointSize.matchesAspectRatio(of: native)
         }, by: \.pointSize)
-        let grid = Self.grid(for: native)
+        let grid = Self.grid(for: native, backingLimit: backingLimit)
         let universe = grid.union(offered.keys).union(checked)
         let currentSize = current?.isHiDPI == true ? current?.pointSize : nil
 
         var rows: [SizeChecklistRow] = []
         var hiddenRemovedOddCount = 0
+        var hiddenOddCount = 0
         var hasToggleableOdd = false
 
         for size in universe {
@@ -67,6 +69,7 @@ struct SizeChecklist: Equatable {
             if isOdd && (isLocked || !isChecked) {
                 hasToggleableOdd = true
                 if !showOdd {
+                    hiddenOddCount += 1
                     if tag == .willBeRemoved { hiddenRemovedOddCount += 1 }
                     continue
                 }
@@ -86,7 +89,8 @@ struct SizeChecklist: Equatable {
         return SizeChecklist(
             rows: rows,
             hiddenRemovedOddCount: hiddenRemovedOddCount,
-            hasOdd: hasToggleableOdd
+            hasOdd: hasToggleableOdd,
+            hiddenOddCount: hiddenOddCount
         )
     }
 

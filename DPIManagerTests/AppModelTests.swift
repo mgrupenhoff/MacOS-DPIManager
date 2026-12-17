@@ -920,6 +920,23 @@ struct AppModelTests {
 
     // MARK: Sharp sizes and switching
 
+    @Test func anInstallAwaitsAReplugUntilTheMonitorIsUnplugged() async throws {
+        let setup = try Setup(displays: [Self.builtin, Self.acer], config: nil)
+        let editor = try setup.editor(Self.acer)
+        #expect(!setup.model.isAwaitingReplug(Self.acer))
+
+        await setup.model.install(editor)
+        #expect(setup.model.isAwaitingReplug(Self.acer))
+        setup.model.refresh()
+        #expect(setup.model.isAwaitingReplug(Self.acer))
+
+        setup.displays = [Self.builtin]
+        setup.model.refresh()
+        setup.displays = [Self.builtin, Self.acer]
+        setup.model.refresh()
+        #expect(!setup.model.isAwaitingReplug(Self.acer))
+    }
+
     @Test func installedSizesOnlyWhenTheSavedProfileIsInstalled() throws {
         let acerMode = Self.hiDPI(1600, 900)
         let dellMode = Self.hiDPI(2560, 1080)
@@ -965,10 +982,11 @@ struct AppModelTests {
 
         let defaultList = setup.model.sharpSizes(for: acer)
         #expect(defaultList.rows == [SharpSizeRow(size: Self.size(1600, 900), mode: mode1600, isCurrent: true)])
-        #expect(defaultList.hiddenOddCount == 1 && defaultList.hasToggleableOdd)
+        #expect(defaultList.hiddenOddCount == 2 && defaultList.hasToggleableOdd)
 
         let withOdd = setup.model.sharpSizes(for: acer, includeOdd: true)
         #expect(withOdd.rows == [
+            SharpSizeRow(size: Self.size(800, 600), mode: mode800, isCurrent: false),
             SharpSizeRow(size: Self.size(1296, 729), mode: mode1296, isCurrent: false),
             SharpSizeRow(size: Self.size(1600, 900), mode: mode1600, isCurrent: true),
         ])

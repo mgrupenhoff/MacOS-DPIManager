@@ -29,6 +29,7 @@ struct SizeChecklistTests {
             modes: [],
             current: nil,
             installedPixels: [],
+            backingLimit: DisplayProfile.fallbackBackingLimit,
             showOdd: false
         )
 
@@ -53,6 +54,7 @@ struct SizeChecklistTests {
             modes: [hiDPI(1600, 900), hiDPI(960, 540), hiDPI(1296, 729)],
             current: nil,
             installedPixels: [],
+            backingLimit: DisplayProfile.fallbackBackingLimit,
             showOdd: false
         )
 
@@ -85,6 +87,7 @@ struct SizeChecklistTests {
             modes: modes,
             current: nil,
             installedPixels: installed,
+            backingLimit: DisplayProfile.fallbackBackingLimit,
             showOdd: false
         )
         #expect(unchecked.rows.first { $0.size == size(1600, 900) } == SizeChecklistRow(
@@ -97,6 +100,7 @@ struct SizeChecklistTests {
             modes: modes,
             current: nil,
             installedPixels: installed,
+            backingLimit: DisplayProfile.fallbackBackingLimit,
             showOdd: false
         )
         #expect(checked.rows.first { $0.size == size(1600, 900) } == SizeChecklistRow(
@@ -113,6 +117,7 @@ struct SizeChecklistTests {
             modes: modes,
             current: nil,
             installedPixels: nil,
+            backingLimit: DisplayProfile.fallbackBackingLimit,
             showOdd: false
         )
         #expect(unchecked.rows.allSatisfy { !$0.isLocked })
@@ -127,6 +132,7 @@ struct SizeChecklistTests {
             modes: modes,
             current: nil,
             installedPixels: nil,
+            backingLimit: DisplayProfile.fallbackBackingLimit,
             showOdd: false
         )
         #expect(checked.rows.allSatisfy { !$0.isLocked })
@@ -146,6 +152,7 @@ struct SizeChecklistTests {
             modes: modes,
             current: nil,
             installedPixels: installed,
+            backingLimit: DisplayProfile.fallbackBackingLimit,
             showOdd: false
         )
         #expect(!hidden.rows.contains { $0.size == size(1296, 729) })
@@ -158,6 +165,7 @@ struct SizeChecklistTests {
             modes: modes,
             current: nil,
             installedPixels: installed,
+            backingLimit: DisplayProfile.fallbackBackingLimit,
             showOdd: true
         )
         #expect(shown.rows.first { $0.size == size(1296, 729) } == SizeChecklistRow(
@@ -174,6 +182,7 @@ struct SizeChecklistTests {
             modes: [],
             current: nil,
             installedPixels: [],
+            backingLimit: DisplayProfile.fallbackBackingLimit,
             showOdd: false
         )
 
@@ -193,6 +202,7 @@ struct SizeChecklistTests {
             modes: [hiDPI(1280, 800), hiDPI(1440, 808), oneX(1600, 900)],
             current: nil,
             installedPixels: [],
+            backingLimit: DisplayProfile.fallbackBackingLimit,
             showOdd: true
         )
 
@@ -214,6 +224,7 @@ struct SizeChecklistTests {
             modes: [],
             current: hiDPI(1600, 900),
             installedPixels: [],
+            backingLimit: DisplayProfile.fallbackBackingLimit,
             showOdd: false
         )
         #expect(sharp.rows.filter(\.isInUse).map(\.size) == [size(1600, 900)])
@@ -224,6 +235,7 @@ struct SizeChecklistTests {
             modes: [],
             current: oneX(1920, 1080),
             installedPixels: [],
+            backingLimit: DisplayProfile.fallbackBackingLimit,
             showOdd: false
         )
         #expect(nonSharp.rows.allSatisfy { !$0.isInUse })
@@ -236,6 +248,7 @@ struct SizeChecklistTests {
             modes: [hiDPI(1920, 1080, usable: false)],
             current: nil,
             installedPixels: [],
+            backingLimit: DisplayProfile.fallbackBackingLimit,
             showOdd: false
         )
 
@@ -252,6 +265,7 @@ struct SizeChecklistTests {
             modes: [],
             current: nil,
             installedPixels: [],
+            backingLimit: DisplayProfile.fallbackBackingLimit,
             showOdd: false
         )
 
@@ -266,6 +280,7 @@ struct SizeChecklistTests {
             modes: [],
             current: nil,
             installedPixels: [],
+            backingLimit: DisplayProfile.fallbackBackingLimit,
             showOdd: true
         )
         #expect(withOdd.rows.first?.size == size(1920, 1080))
@@ -280,6 +295,7 @@ struct SizeChecklistTests {
             modes: [],
             current: nil,
             installedPixels: [],
+            backingLimit: DisplayProfile.fallbackBackingLimit,
             showOdd: false
         )
 
@@ -298,6 +314,7 @@ struct SizeChecklistTests {
             modes: [fromEntry, hiDPI(960, 540)],
             current: nil,
             installedPixels: [size(1872, 1053), size(1920, 1080)],
+            backingLimit: DisplayProfile.fallbackBackingLimit,
             showOdd: true
         )
 
@@ -317,6 +334,7 @@ struct SizeChecklistTests {
             modes: [hiDPI(1024, 576)],
             current: nil,
             installedPixels: [],
+            backingLimit: DisplayProfile.fallbackBackingLimit,
             showOdd: false
         )
         #expect(!hidden.rows.contains { $0.size == size(1024, 576) })
@@ -329,9 +347,26 @@ struct SizeChecklistTests {
             modes: [hiDPI(1024, 576)],
             current: nil,
             installedPixels: [],
+            backingLimit: DisplayProfile.fallbackBackingLimit,
             showOdd: true
         )
+        // The count is every row the link reveals, including the locked one.
+        #expect(hidden.hiddenOddCount == shown.rows.count - hidden.rows.count)
+        #expect(shown.hiddenOddCount == 0)
         let row = shown.rows.first { $0.size == size(1024, 576) }
         #expect(row?.isLocked == true && row?.isOdd == true)
+    }
+
+    @Test func gridStopsAtTheFramebufferLimit() {
+        // 16:10 at 2560×1600: a 3000-pixel height limit stops the grid at 2400×1500.
+        let tall = SizeChecklist.grid(for: size(2560, 1600), backingLimit: size(6144, 3000))
+        #expect(tall.map(\.height).max() == 1500)
+        #expect(tall.contains(size(2400, 1500)))
+
+        // A larger limit lets a 4K panel offer sizes the fallback would cut off.
+        let fourK = SizeChecklist.grid(for: size(3840, 2160), backingLimit: size(7680, 4320))
+        #expect(fourK.contains(size(3200, 1800)) && fourK.contains(size(3840, 2160)))
+        let fallback = SizeChecklist.grid(for: size(3840, 2160), backingLimit: DisplayProfile.fallbackBackingLimit)
+        #expect(fallback.map(\.width).max() == 3072)
     }
 }

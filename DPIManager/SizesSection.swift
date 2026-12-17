@@ -20,19 +20,16 @@ struct SizesSection: View {
                 .clipShape(RoundedRectangle(cornerRadius: 7))
                 .card()
             }
-            if let hiddenOddLine = checklist.hiddenOddLine {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(hiddenOddLine)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(Theme.warning)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Button(SizeChecklist.showHiddenOddLabel) { editor.showsOddSizes = true }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(Theme.accent)
-                }
+            if let toggleText = checklist.oddSizesToggleText {
+                Button(toggleText) { editor.showsOddSizes.toggle() }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Theme.accent)
             }
-            if let warning = editor.wideSizeWarning { Caption(warning, color: Theme.warning) }
+            if let hiddenOddLine = checklist.hiddenOddLine {
+                Caption(hiddenOddLine, color: Theme.warning)
+            }
+            if let warning = editor.oversizeWarning { Caption(warning, color: Theme.warning) }
         }
     }
 }

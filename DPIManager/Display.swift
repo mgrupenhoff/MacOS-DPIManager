@@ -57,6 +57,14 @@ struct Display: Identifiable, Hashable, DisplayModelIdentified {
     /// Every mode in the public CoreGraphics list, including duplicate low-resolution ones.
     var modes: [DisplayMode] = []
     var isMirrored = false
+    /// The largest backing store the display's framebuffer pipe scales from, as the IORegistry
+    /// reports it (`IOMFBMaxSrcPixels`). Nil when it isn't reported, e.g. on Intel Macs.
+    var maxBackingSize: PixelSize? = nil
+
+    /// `maxBackingSize`, else `DisplayProfile.fallbackBackingLimit`.
+    var backingLimit: PixelSize {
+        maxBackingSize ?? DisplayProfile.fallbackBackingLimit
+    }
 
     /// `modes` sorted by looks-like size, then backing pixel size and refresh rate.
     var sortedModes: [DisplayMode] {

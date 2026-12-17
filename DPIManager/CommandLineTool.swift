@@ -169,6 +169,9 @@ enum CommandLineTool {
     private static func printModes(displays: [Display], to output: inout some TextOutputStream) {
         for display in displays {
             print("\(display.name) \(display.modelIDDescription)", to: &output)
+            if let limit = display.maxBackingSize {
+                print("  Largest backing store: \(limit.displayText) px", to: &output)
+            }
             for mode in display.sortedModes {
                 print("  \(mode.listLine(current: display.currentMode))", to: &output)
             }

@@ -37,6 +37,7 @@ enum DisplayManager {
             return []
         }
 
+        let backingLimits = framebufferBackingLimits()
         for displayID in activeDisplays {
             let vendorID = CGDisplayVendorNumber(displayID)
             let productID = CGDisplayModelNumber(displayID)
@@ -55,7 +56,8 @@ enum DisplayManager {
                 currentMode: CGDisplayCopyDisplayMode(displayID).map(displayMode(from:)),
                 physicalWidthMM: physicalWidthMM(displayID: displayID),
                 modes: modes,
-                isMirrored: CGDisplayIsInMirrorSet(displayID) != 0
+                isMirrored: CGDisplayIsInMirrorSet(displayID) != 0,
+                maxBackingSize: backingLimits[DisplayModelID(vendorID: vendorID, productID: productID)]
             )
 
             displays.append(display)
@@ -205,5 +207,44 @@ enum DisplayManager {
             }
         }
         return nil
+    }
+
+    /// Each attached display model's framebuffer limit, from the framebuffers' `IOMFBMaxSrcPixels`
+    /// (Apple Silicon). Two framebuffers showing one model give the smaller limit.
+    private static func framebufferBackingLimits() -> [DisplayModelID: PixelSize] {
+        var limits: [DisplayModelID: PixelSize] = [:]
+        var iterator = io_iterator_t()
+        let matching = ["IOPropertyExistsMatch": "IOMFBMaxSrcPixels"] as CFDictionary
+        guard IOServiceGetMatchingServices(kIOMainPortDefault, matching, &iterator) == KERN_SUCCESS else { return [:] }
+        defer { IOObjectRelease(iterator) }
+
+        while case let service = IOIteratorNext(iterator), service != 0 {
+            defer { IOObjectRelease(service) }
+            var properties: Unmanaged<CFMutableDictionary>?
+            guard IORegistryEntryCreateCFProperties(service, &properties, kCFAllocatorDefault, 0) == KERN_SUCCESS,
+                  let dictionary = properties?.takeRetainedValue() as? [String: Any],
+                  let (model, limit) = backingLimit(fromFramebuffer: dictionary) else { continue }
+            limits[model] = limits[model].map {
+                PixelSize(width: min($0.width, limit.width), height: min($0.height, limit.height))
+            } ?? limit
+        }
+        return limits
+    }
+
+    /// The attached display's model and the largest source rectangle the framebuffer's pipes
+    /// scale from: the widest and tallest non-zero `MaxSrcRect…ForPipe` values. Nil when either
+    /// is missing, e.g. for a framebuffer with no display.
+    static func backingLimit(fromFramebuffer properties: [String: Any]) -> (DisplayModelID, PixelSize)? {
+        guard let product = (properties["DisplayAttributes"] as? [String: Any])?["ProductAttributes"] as? [String: Any],
+              let vendorID = (product["LegacyManufacturerID"] as? NSNumber).flatMap({ UInt32(exactly: $0.uint64Value) }),
+              let productID = (product["ProductID"] as? NSNumber).flatMap({ UInt32(exactly: $0.uint64Value) }),
+              let maxSource = properties["IOMFBMaxSrcPixels"] as? [String: Any],
+              let width = largestPipeValue(maxSource["MaxSrcRectWidthForPipe"]),
+              let height = largestPipeValue(maxSource["MaxSrcRectHeightForPipe"]) else { return nil }
+        return (DisplayModelID(vendorID: vendorID, productID: productID), PixelSize(width: width, height: height))
+    }
+
+    private static func largestPipeValue(_ value: Any?) -> UInt32? {
+        (value as? [NSNumber])?.map(\.uint32Value).filter { $0 > 0 }.max()
     }
 }

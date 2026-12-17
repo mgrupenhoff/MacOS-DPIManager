@@ -74,6 +74,9 @@ final class AppModel {
     @ObservationIgnored nonisolated(unsafe) private var revertTask: Task<Void, Never>?
     /// The error of a display's last mode switch; gone when its next switch starts.
     private var modeErrors: [CGDirectDisplayID: String] = [:]
+    /// Models installed this session that haven't been disconnected since. macOS reads an
+    /// override only when the monitor connects, so their new sizes aren't offered yet.
+    private var awaitingReplug: Set<DisplayModelID> = []
 
     init(environment: Environment = Environment()) {
         self.environment = environment
@@ -89,6 +92,7 @@ final class AppModel {
     /// kept, also for models that went away, and also while config.json doesn't load.
     func refresh() {
         displays = environment.displays()
+        awaitingReplug.formIntersection(displays.map(\.modelID))
         if let pending = pendingSwitch, !displays.contains(where: { $0.id == pending.displayID }) {
             clearPendingSwitch()
         }
@@ -143,6 +147,11 @@ final class AppModel {
             nativeSize: display.nativeSize,
             includeOdd: includeOdd
         )
+    }
+
+    /// True after an install until the monitor is unplugged: macOS hasn't loaded the new override yet.
+    func isAwaitingReplug(_ display: Display) -> Bool {
+        awaitingReplug.contains(display.modelID)
     }
 
     /// True when `display` isn't mirrored, has a current mode, and no switch is waiting for confirmation.
@@ -379,6 +388,7 @@ final class AppModel {
         }
         guard let result = await run(plan, for: editor) else { return }
         lastInstall = result
+        awaitingReplug.insert(editor.modelID)
         persist(profile, for: editor, failure: "The override was installed, but config.json couldn't be saved: ")
     }
 

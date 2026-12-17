@@ -5,8 +5,6 @@ struct InstallResultSheet: View {
     let result: PlanResult
     @Environment(\.dismiss) private var dismiss
 
-    private static let displaysSettings = URL(string: "x-apple.systempreferences:com.apple.Displays-Settings.extension")!
-
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Override installed")
@@ -16,12 +14,11 @@ struct InstallResultSheet: View {
                 Text("HiDPI support was turned on. Restart your Mac for it to take effect.")
                     .font(.system(size: 12.5, weight: .medium))
             }
-            Text("Unplug and replug the monitor. If the new sizes don't appear, restart your Mac. Then choose a size in System Settings › Displays; if you see only a few choices, right-click them and choose Show List (or turn on Show all resolutions).")
+            Text("Unplug and replug the monitor, then choose a size under Choose a sharp size. If the new sizes don't appear, restart your Mac.")
                 .font(.system(size: 12.5))
                 .foregroundStyle(Theme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
-                Button("Open Displays Settings") { NSWorkspace.shared.open(Self.displaysSettings) }
                 Spacer()
                 Button("Done") { dismiss() }
                     .buttonStyle(PanelButtonStyle(isPrimary: true))

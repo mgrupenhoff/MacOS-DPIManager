@@ -146,7 +146,7 @@ struct SharpSizesTests {
         ])
     }
 
-    @Test func shapeFilterDropsMismatchedRatiosAndKeepsNearMatchesWithinOnePercent() {
+    @Test func wrongShapeSizesHideWithOddOnesAndNearMatchesCountAsTheirShape() {
         let native1080 = size(1920, 1080)
         let mode800 = hiDPI(800, 600)      // 4:3, 25% off
         let mode840 = hiDPI(840, 525)      // 16:10, 10% off
@@ -162,16 +162,19 @@ struct SharpSizesTests {
             SharpSizeRow(size: size(1440, 808), mode: mode1440Near, isCurrent: false),
             SharpSizeRow(size: size(1600, 900), mode: mode1600, isCurrent: false),
         ])
-        // Wrong-shape modes (800×600, 840×525, 1600×912) don't count as hidden odd sizes.
-        #expect(hiddenOdd.hiddenOddCount == 2 && hiddenOdd.hasToggleableOdd)
+        // Odd (1366×768, 1600×908) and wrong-shape (800×600, 840×525, 1600×912) sizes are hidden together.
+        #expect(hiddenOdd.hiddenOddCount == 5 && hiddenOdd.hasToggleableOdd)
 
         let withOdd = SharpSizes.rows(modes: modes, current: nil, installedSizes: [],
                                       nativeSize: native1080, includeOdd: true)
         #expect(withOdd.rows == [
+            SharpSizeRow(size: size(800, 600), mode: mode800, isCurrent: false),
+            SharpSizeRow(size: size(840, 525), mode: mode840, isCurrent: false),
             SharpSizeRow(size: size(1366, 768), mode: mode1366, isCurrent: false),
             SharpSizeRow(size: size(1440, 808), mode: mode1440Near, isCurrent: false),
             SharpSizeRow(size: size(1600, 900), mode: mode1600, isCurrent: false),
             SharpSizeRow(size: size(1600, 908), mode: modeUnder, isCurrent: false),
+            SharpSizeRow(size: size(1600, 912), mode: modeOver, isCurrent: false),
         ])
         #expect(withOdd.hiddenOddCount == 0 && withOdd.hasToggleableOdd)
 
@@ -286,5 +289,31 @@ struct SharpSizesTests {
 
         // Does not cross isUsableForDesktop when only the other usability is available.
         #expect(DisplayManager.matchingModeIndex(for: target60, in: [unusable60]) == nil)
+    }
+
+    @Test func unsharpCurrentModeIsReported() {
+        let native1080 = size(1920, 1080)
+        let lowRes = oneX(1680, 1050)
+        let mode1600 = hiDPI(1600, 900)
+        let list = SharpSizes.rows(modes: [lowRes, mode1600], current: lowRes, installedSizes: [], nativeSize: native1080)
+        #expect(list.unsharpCurrent == lowRes)
+        #expect(list.rows == [SharpSizeRow(size: size(1600, 900), mode: mode1600, isCurrent: false)])
+
+        let sharp = SharpSizes.rows(modes: [lowRes, mode1600], current: mode1600, installedSizes: [], nativeSize: native1080)
+        #expect(sharp.unsharpCurrent == nil)
+    }
+
+    @Test func unsharpNextStepMatchesWhatTheListOffers() {
+        let native1080 = size(1920, 1080)
+        let lowRes = oneX(1680, 1050)
+        func list(_ modes: [DisplayMode], installed: [PixelSize] = []) -> SharpSizes {
+            SharpSizes.rows(modes: [lowRes] + modes, current: lowRes, installedSizes: installed, nativeSize: native1080)
+        }
+        #expect(list([hiDPI(1600, 900)]).unsharpNextStep(isBuiltin: false) == "Pick a sharp size below.")
+        #expect(list([hiDPI(1296, 729)]).unsharpNextStep(isBuiltin: false) == "Show odd sizes below to pick one.")
+        // A disabled installed row isn't something to pick.
+        #expect(list([], installed: [size(1920, 1080)]).unsharpNextStep(isBuiltin: false)
+                == "Add sharp sizes below and install them.")
+        #expect(list([]).unsharpNextStep(isBuiltin: true) == nil)
     }
 }

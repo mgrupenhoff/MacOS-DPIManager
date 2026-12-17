@@ -15,10 +15,12 @@ struct SharpSizeRow: Equatable, Identifiable {
 /// odd sizes that can be shown or hidden.
 struct SharpSizes: Equatable {
     let rows: [SharpSizeRow]
-    /// Offered, matching-shape, non-current odd rows currently left out (`0` when `includeOdd` is true).
+    /// Offered, non-current odd or wrong-shape rows currently left out (`0` when `includeOdd` is true).
     let hiddenOddCount: Int
-    /// Whether at least one offered, matching-shape, non-current odd row can be shown or hidden.
+    /// Whether at least one offered, non-current odd or wrong-shape row can be shown or hidden.
     let hasToggleableOdd: Bool
+    /// The mode in use when it isn't sharp (1×), shown above the rows as a warning.
+    var unsharpCurrent: DisplayMode? = nil
 
     static func rows(
         modes: [DisplayMode],
@@ -41,8 +43,8 @@ struct SharpSizes: Equatable {
                 kept.append(row)
                 continue
             }
-            guard size.matchesAspectRatio(of: native) else { continue }
-            if size.scalesEvenly(on: native) {
+            // Wrong-shape sizes hide with the odd ones; their rows are marked "different shape".
+            if size.matchesAspectRatio(of: native) && size.scalesEvenly(on: native) {
                 kept.append(row)
             } else {
                 toggleableOddCount += 1
@@ -59,7 +61,8 @@ struct SharpSizes: Equatable {
         return SharpSizes(
             rows: kept,
             hiddenOddCount: includeOdd ? 0 : toggleableOddCount,
-            hasToggleableOdd: toggleableOddCount > 0
+            hasToggleableOdd: toggleableOddCount > 0,
+            unsharpCurrent: current.flatMap { $0.isHiDPI ? nil : $0 }
         )
     }
 

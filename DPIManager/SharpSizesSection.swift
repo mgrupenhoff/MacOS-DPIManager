@@ -7,7 +7,15 @@ struct SharpSizesSection: View {
     let model: AppModel
     let display: Display
     @State private var showsAllModes = false
-    @State private var showsOddSizes = false
+    @State private var showsOddSizes: Bool
+
+    /// Built-in panels start with odd sizes shown: Apple's list for them is short and their
+    /// density hides odd scaling. The panel is rebuilt per display (`.id`), so this runs per display.
+    init(model: AppModel, display: Display) {
+        self.model = model
+        self.display = display
+        _showsOddSizes = State(initialValue: display.isBuiltin)
+    }
 
     var body: some View {
         let list = model.sharpSizes(for: display, includeOdd: showsOddSizes)
@@ -41,18 +49,17 @@ struct SharpSizesSection: View {
                 }
             }
 
-            if list.rows.isEmpty {
-                if !display.isBuiltin && !list.hasToggleableOdd {
-                    Text(SharpSizes.emptyText)
-                        .font(.system(size: 12))
-                        .foregroundStyle(Theme.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            } else {
+            if list.unsharpCurrent != nil || !list.rows.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
+                    if let mode = list.unsharpCurrent {
+                        UnsharpCurrentRowView(mode: mode, nativeSize: display.nativeSize,
+                                              nextStep: list.unsharpNextStep(isBuiltin: display.isBuiltin))
+                        if !list.rows.isEmpty { Hairline() }
+                    }
                     ForEach(list.rows) { row in
                         if row.id != list.rows.first?.id { Hairline() }
-                        SharpSizeRowView(row: row, nativeSize: display.nativeSize, canSwitch: canSwitch) {
+                        SharpSizeRowView(row: row, nativeSize: display.nativeSize, canSwitch: canSwitch,
+                                         notOfferedText: notOfferedText) {
                             if let mode = row.mode {
                                 model.switchMode(display, to: mode)
                             }
@@ -61,6 +68,13 @@ struct SharpSizesSection: View {
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 7))
                 .card()
+            }
+
+            if list.rows.isEmpty && !display.isBuiltin && !list.hasToggleableOdd {
+                Text(SharpSizes.emptyText)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             if let toggleText = list.oddSizesToggleText {
@@ -92,9 +106,45 @@ struct SharpSizesSection: View {
             .joined(separator: "\n")
     }
 
+    private var notOfferedText: String {
+        SharpSizeRow.notOfferedText(awaitingReplug: model.isAwaitingReplug(display))
+    }
+
     private func copyAllModes() {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(allModesText, forType: .string)
+    }
+}
+
+/// The mode in use when it isn't sharp: not clickable, styled as a warning.
+private struct UnsharpCurrentRowView: View {
+    let mode: DisplayMode
+    let nativeSize: PixelSize?
+    let nextStep: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 8) {
+                Image(systemName: "circle.inset.filled")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.warning)
+                    .frame(width: 14)
+                Text(mode.unsharpLabel(native: nativeSize))
+                    .font(.system(size: 12, weight: .medium).monospacedDigit())
+                    .foregroundStyle(Theme.textPrimary)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                Text("in use")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Theme.warning)
+            }
+            Caption(mode.unsharpExplanation(native: nativeSize, nextStep: nextStep), color: Theme.warning)
+                .padding(.leading, 22)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.warning.opacity(0.10))
     }
 }
 
@@ -102,6 +152,7 @@ private struct SharpSizeRowView: View {
     let row: SharpSizeRow
     let nativeSize: PixelSize?
     let canSwitch: Bool
+    let notOfferedText: String
     let action: () -> Void
 
     private var isOffered: Bool { row.mode != nil }
@@ -126,7 +177,7 @@ private struct SharpSizeRowView: View {
                     }
                 }
                 if !isOffered {
-                    Caption(SharpSizeRow.notOfferedText, color: Theme.textTertiary)
+                    Caption(notOfferedText, color: Theme.textTertiary)
                         .padding(.leading, 22)
                 }
             }

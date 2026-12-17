@@ -5,6 +5,11 @@ struct PixelSize: Hashable {
     let width: UInt32
     let height: UInt32
 
+    /// True when this size drawn at 2× fits a framebuffer limit on both axes.
+    func fitsHiDPI(within limit: PixelSize) -> Bool {
+        2 * UInt64(width) <= UInt64(limit.width) && 2 * UInt64(height) <= UInt64(limit.height)
+    }
+
     var area: UInt64 { UInt64(width) * UInt64(height) }
 
     /// Every size with exactly `native`'s aspect ratio, from `minWidth` up to

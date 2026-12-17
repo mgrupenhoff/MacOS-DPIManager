@@ -174,11 +174,13 @@ struct CommandLineToolTests {
                            nativeSize: PixelSize(width: 1920, height: 1080), isBuiltin: false, isMain: false,
                            currentMode: acerCurrent, physicalWidthMM: 344,
                            modes: [acerNative, acerCurrent, acer1280x800, acer1280x720HiDPI, acer1280x720OneX])
+        var acerWithLimit = acer
+        acerWithLimit.maxBackingSize = PixelSize(width: 6144, height: 4608)
 
         let env = CommandLineTool.Environment(
             config: nil,
             defaultConfigURL: URL(fileURLWithPath: "/nonexistent/config.json"),
-            displays: { [builtin, acer] }
+            displays: { [builtin, acerWithLimit] }
         )
         let (status, output) = Self.run(["modes"], environment: env)
         #expect(status == 0)
@@ -187,6 +189,7 @@ struct CommandLineToolTests {
             "  1512×982 · 1512×982 px · 60 Hz",
             "  1512×982 · 3024×1964 px · 120 Hz · HiDPI · default · in use",
             "Acer PM161Q 0x472:0xeaa",
+            "  Largest backing store: 6144×4608 px",
             "  1280×720 · 1280×720 px · 60 Hz",
             "  1280×720 · 2560×1440 px · 60 Hz · HiDPI",
             "  1280×800 · 2560×1600 px · 60 Hz · HiDPI",

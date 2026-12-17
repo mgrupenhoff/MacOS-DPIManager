@@ -217,12 +217,24 @@ struct ProfileEditorTests {
         #expect(!editor.needsSave)
     }
 
-    @Test func wideSizesWarnWithoutBlocking() {
+    @Test func oversizedSizesWarnWithoutBlocking() {
         let editor = ProfileEditor(saved: nil, display: Self.display())
-        #expect(editor.wideSizeWarning == nil)
+        #expect(editor.oversizeWarning == nil)
         editor.customSizesText = "3200x1800"
-        #expect(editor.wideSizeWarning == "Wider than the 6144-pixel HiDPI limit of base M1 and M2 Macs; may not appear on those.")
+        #expect(editor.oversizeWarning
+                == "Larger than 6144×4608 at double resolution, the limit of base M1 and M2 Macs; may not appear on those.")
         #expect(editor.blockingReason == nil)
+    }
+
+    @Test func oversizeWarningUsesTheDetectedLimit() {
+        var display = Self.display()
+        display.maxBackingSize = Self.size(7680, 4320)
+        let editor = ProfileEditor(saved: nil, display: display)
+        editor.customSizesText = "3200x1800"
+        #expect(editor.oversizeWarning == nil)
+        editor.customSizesText = "3200x1800, 3840x2400"
+        #expect(editor.oversizeWarning
+                == "Larger than this Mac can draw sharp on this monitor (7680×4320 at double resolution); macOS won't offer it.")
     }
 
     // MARK: Default size

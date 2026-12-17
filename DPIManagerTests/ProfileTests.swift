@@ -179,12 +179,36 @@ struct ProfileTests {
             #expect(!sizes.isEmpty && sizes.count <= 40, "\(width)x\(height): \(sizes.count) sizes")
             let largest = try #require(sizes.last)
             let maxWidth = try #require(profile.sizes?.aspectRatio?.maxWidth)
-            #expect(largest.width <= DisplayProfile.maxBackingWidth / 2)
+            #expect(largest.fitsHiDPI(within: DisplayProfile.fallbackBackingLimit))
             #expect(sizes == sizes.sorted { $0.width < $1.width })
             #expect(largest.width <= maxWidth)
             #expect(try #require(sizes.first).width * 3 >= maxWidth * 2)
             #expect(sizes.allSatisfy { $0.scalesEvenly(on: native) })
         }
+    }
+
+    @Test func defaultProfileFollowsTheFramebufferLimit() throws {
+        var panel = Self.display(name: "4K", vendor: 1, product: 2, native: PixelSize(width: 3840, height: 2160))
+        #expect(try #require(DisplayProfile.defaultProfile(for: panel)).sizes?.aspectRatio?.maxWidth == 3072)
+        panel.maxBackingSize = PixelSize(width: 7680, height: 4320)
+        #expect(try #require(DisplayProfile.defaultProfile(for: panel)).sizes?.aspectRatio?.maxWidth == 3840)
+    }
+
+    @Test func framebufferLimitFromRegistryProperties() throws {
+        let properties: [String: Any] = [
+            "DisplayAttributes": ["ProductAttributes": ["LegacyManufacturerID": 1138, "ProductID": 3754]],
+            "IOMFBMaxSrcPixels": ["MaxSrcRectWidthForPipe": [6144, 0, 0, 0],
+                                  "MaxSrcRectHeightForPipe": [4608, 4608, 4608, 4608]],
+        ]
+        let (model, limit) = try #require(DisplayManager.backingLimit(fromFramebuffer: properties))
+        #expect(model == DisplayModelID(vendorID: 0x472, productID: 0xEAA))
+        #expect(limit == PixelSize(width: 6144, height: 4608))
+
+        // The built-in panel reports a product ID wider than 32 bits: no model, no limit.
+        var builtin = properties
+        builtin["DisplayAttributes"] = ["ProductAttributes": ["LegacyManufacturerID": 1552, "ProductID": 54095921624129]]
+        #expect(DisplayManager.backingLimit(fromFramebuffer: builtin) == nil)
+        #expect(DisplayManager.backingLimit(fromFramebuffer: ["DisplayAttributes": properties["DisplayAttributes"]!]) == nil)
     }
 
     @Test func noDefaultPPMMForNonHiDPIOrUnlistedMode() throws {

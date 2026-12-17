@@ -3,12 +3,16 @@ import Foundation
 /// The wording the window uses for models' values, kept out of the views so it can be tested.
 
 extension PixelSize {
-    /// `1600×900 · 1.20 px/pt`, `1296×729 · 1.48 px/pt · odd`, or `1296×729` when `native` is nil.
-    /// Uses the limiting axis (smallest native pixels per point) for both `px/pt` and `scalesEvenly(on:)`.
+    /// `1600×900 · 1.20 px/pt`, `1296×729 · 1.48 px/pt · odd`, `800×600 · 1.80 px/pt · different shape`,
+    /// or `1296×729` when `native` is nil. Uses the limiting axis (smallest native pixels per point) for
+    /// both `px/pt` and `scalesEvenly(on:)`; a size more than 1% off the panel's shape is marked for that instead.
     func displayText(native: PixelSize?) -> String {
         guard let native, let axis = limitingAxis(against: native) else { return displayText }
         let sharpness = String(format: "%.2f px/pt", Double(axis.native) / Double(axis.looksLike))
-        return scalesEvenly(on: native) ? "\(displayText) · \(sharpness)" : "\(displayText) · \(sharpness) · odd"
+        let mark: String? = if !matchesAspectRatio(of: native) { "different shape" }
+                            else if !scalesEvenly(on: native) { "odd" }
+                            else { nil }
+        return [displayText, sharpness, mark].compactMap { $0 }.joined(separator: " · ")
     }
 }
 
@@ -102,11 +106,44 @@ extension AppModel {
     }
 }
 
+extension DisplayMode {
+    /// The in-use row for a mode that isn't sharp: "1680×1050 · low resolution · different shape",
+    /// or "1920×1080 · not Retina" for the native size at 1×.
+    func unsharpLabel(native: PixelSize?) -> String {
+        let isOffShape = native.map { !pointSize.matchesAspectRatio(of: $0) } ?? false
+        return [pointSize.displayText, pixelSize == native ? "not Retina" : "low resolution",
+                isOffShape ? "different shape" : nil].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// Why the in-use mode that isn't sharp looks worse, followed by `nextStep` when there is one.
+    func unsharpExplanation(native: PixelSize?, nextStep: String?) -> String {
+        let why: String
+        if let native, pixelSize != native {
+            why = "Blurry: drawn at 1× and \(pixelSize.width < native.width ? "stretched" : "scaled") to fit."
+        } else {
+            why = "Not Retina: text and lines are drawn without Retina detail."
+        }
+        return [why, nextStep].compactMap { $0 }.joined(separator: " ")
+    }
+}
+
 extension SharpSizeRow {
-    static let notOfferedText = "Installed, but macOS doesn't offer this size sharp on this monitor. If you just installed it, replug the monitor."
+    /// Why an installed size has no mode: macOS hasn't reloaded the override yet, or refuses the size.
+    static func notOfferedText(awaitingReplug: Bool) -> String {
+        awaitingReplug ? "Installed. Replug the monitor to load it."
+                       : "Installed, but macOS doesn't offer this size sharp on this monitor."
+    }
 }
 
 extension SharpSizes {
+    /// What to do instead of the unsharp mode in use, given what the list can offer: a size to
+    /// click, odd sizes to reveal, or (external displays only) sizes to install. Nil for none.
+    func unsharpNextStep(isBuiltin: Bool) -> String? {
+        if rows.contains(where: { $0.mode != nil && !$0.isCurrent }) { return "Pick a sharp size below." }
+        if hiddenOddCount > 0 { return "Show odd sizes below to pick one." }
+        return isBuiltin ? nil : "Add sharp sizes below and install them."
+    }
+
     static let heading = "Choose a sharp size"
     static let subtitle = "Sizes macOS offers this monitor right now. Click one to use it."
     static let emptyText = "No sharp sizes yet. Add sizes below and install them."
@@ -115,9 +152,14 @@ extension SharpSizes {
     /// "Show odd sizes (2)" when odd rows are hidden, "Hide odd sizes" when revealed,
     /// or nil when there are no odd rows to toggle.
     var oddSizesToggleText: String? {
-        if hiddenOddCount > 0 { return "Show odd sizes (\(hiddenOddCount))" }
-        return hasToggleableOdd ? "Hide odd sizes" : nil
+        oddSizesToggleLabel(hidden: hiddenOddCount, canToggle: hasToggleableOdd)
     }
+}
+
+/// "Show odd sizes (2)" while some are hidden, "Hide odd sizes" once shown, nil with none to toggle.
+func oddSizesToggleLabel(hidden: Int, canToggle: Bool) -> String? {
+    if hidden > 0 { return "Show odd sizes (\(hidden))" }
+    return canToggle ? "Hide odd sizes" : nil
 }
 
 extension ProfileEditor.DefaultSize {
@@ -145,8 +187,11 @@ extension SizeChecklistRow {
 }
 
 extension SizeChecklist {
-    static let sharpnessCaption = "px/pt is native pixels per point: higher is sharper text and a bigger interface."
-    static let showHiddenOddLabel = "Show them"
+    static let sharpnessCaption = "px/pt is native pixels per point: higher is sharper text and a bigger interface. Odd sizes scale unevenly, so thin lines can look slightly uneven."
+
+    var oddSizesToggleText: String? {
+        oddSizesToggleLabel(hidden: hiddenOddCount, canToggle: hasOdd)
+    }
 
     /// "Installing removes 34 odd sizes available now.", or nil when none are hidden.
     var hiddenOddLine: String? {
@@ -158,8 +203,6 @@ extension SizeChecklist {
 extension ProfileEditor {
     static let sectionHeading = "Add sharp sizes"
     static let sectionSubtitle = "Install an override to offer sizes that aren't in the list above."
-    static let showOddSizesLabel = "Show odd sizes"
-    static let showOddSizesCaption = "Less uniform: thin lines can look slightly uneven."
     static let customSizesLabel = "Custom sizes"
     static let customSizesPrompt = "2560x1080, 1600x1000"
     static let customSizesCaption = "Sizes of any shape. Each one adds a checked row."

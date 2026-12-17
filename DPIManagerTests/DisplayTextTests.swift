@@ -123,10 +123,29 @@ struct DisplayTextTests {
         let native = Self.size(1920, 1080)
         // Unknown native size gives the bare size.
         #expect(Self.size(1296, 729).displayText(native: nil) == "1296×729")
-        // Limiting axis is height (1080/1000 = 1.08 < 1920/1600 = 1.20); 2000/1080 = 50/27 (odd).
-        #expect(Self.size(1600, 1000).displayText(native: native) == "1600×1000 · 1.08 px/pt · odd")
-        // Limiting axis is width (1920/2560 = 0.75 < 1080/1080 = 1.00); 5120/1920 = 8/3 (even).
-        #expect(Self.size(2560, 1080).displayText(native: native) == "2560×1080 · 0.75 px/pt")
+        // Limiting axis is height (1080/1000 = 1.08 < 1920/1600 = 1.20); 16:10 on a 16:9 panel.
+        #expect(Self.size(1600, 1000).displayText(native: native) == "1600×1000 · 1.08 px/pt · different shape")
+        // Within 1% of the shape: judged as odd or even, not as a different shape.
+        #expect(Self.size(1366, 768).displayText(native: native) == "1366×768 · 1.41 px/pt · odd")
+        // Limiting axis is width (1920/2560 = 0.75 < 1080/1080 = 1.00); ultrawide on a 16:9 panel.
+        #expect(Self.size(2560, 1080).displayText(native: native) == "2560×1080 · 0.75 px/pt · different shape")
+    }
+
+    @Test func unsharpCurrentModeWording() {
+        let native = Self.size(1920, 1080)
+        let lowRes = DisplayMode(pointSize: Self.size(1680, 1050), pixelSize: Self.size(1680, 1050), refreshRate: 60)
+        #expect(lowRes.unsharpLabel(native: native) == "1680×1050 · low resolution · different shape")
+        #expect(lowRes.unsharpExplanation(native: native, nextStep: "Pick a sharp size below.")
+                == "Blurry: drawn at 1× and stretched to fit. Pick a sharp size below.")
+        #expect(lowRes.unsharpExplanation(native: native, nextStep: nil) == "Blurry: drawn at 1× and stretched to fit.")
+
+        let oneXNative = DisplayMode(pointSize: native, pixelSize: native, refreshRate: 60)
+        #expect(oneXNative.unsharpLabel(native: native) == "1920×1080 · not Retina")
+        #expect(oneXNative.unsharpExplanation(native: native, nextStep: nil)
+                == "Not Retina: text and lines are drawn without Retina detail.")
+
+        let lowRes720 = DisplayMode(pointSize: Self.size(1280, 720), pixelSize: Self.size(1280, 720), refreshRate: 60)
+        #expect(lowRes720.unsharpLabel(native: native) == "1280×720 · low resolution")
     }
 
     @Test func defaultSizeLabels() {
@@ -160,14 +179,15 @@ struct DisplayTextTests {
                 == "Installing removes 1 odd size available now.")
         #expect(SizeChecklist(rows: [], hiddenRemovedOddCount: 34, hasOdd: true).hiddenOddLine
                 == "Installing removes 34 odd sizes available now.")
-        #expect(SizeChecklist.showHiddenOddLabel == "Show them")
         #expect(SizeChecklist.sharpnessCaption
-                == "px/pt is native pixels per point: higher is sharper text and a bigger interface.")
+                == "px/pt is native pixels per point: higher is sharper text and a bigger interface. Odd sizes scale unevenly, so thin lines can look slightly uneven.")
+        #expect(SizeChecklist(rows: [], hiddenRemovedOddCount: 1, hasOdd: true, hiddenOddCount: 3).oddSizesToggleText
+                == "Show odd sizes (3)")
+        #expect(SizeChecklist(rows: [], hiddenRemovedOddCount: 0, hasOdd: true).oddSizesToggleText == "Hide odd sizes")
+        #expect(SizeChecklist(rows: [], hiddenRemovedOddCount: 0, hasOdd: false).oddSizesToggleText == nil)
     }
 
     @Test func checklistAdvancedWording() {
-        #expect(ProfileEditor.showOddSizesLabel == "Show odd sizes")
-        #expect(ProfileEditor.showOddSizesCaption == "Less uniform: thin lines can look slightly uneven.")
         #expect(ProfileEditor.customSizesLabel == "Custom sizes")
         #expect(ProfileEditor.customSizesPrompt == "2560x1080, 1600x1000")
         #expect(ProfileEditor.customSizesCaption == "Sizes of any shape. Each one adds a checked row.")
@@ -223,8 +243,9 @@ struct DisplayTextTests {
         #expect(SharpSizes.subtitle == "Sizes macOS offers this monitor right now. Click one to use it.")
         #expect(ProfileEditor.sectionHeading == "Add sharp sizes")
         #expect(ProfileEditor.sectionSubtitle == "Install an override to offer sizes that aren't in the list above.")
-        #expect(SharpSizeRow.notOfferedText
-                == "Installed, but macOS doesn't offer this size sharp on this monitor. If you just installed it, replug the monitor.")
+        #expect(SharpSizeRow.notOfferedText(awaitingReplug: true) == "Installed. Replug the monitor to load it.")
+        #expect(SharpSizeRow.notOfferedText(awaitingReplug: false)
+                == "Installed, but macOS doesn't offer this size sharp on this monitor.")
         #expect(SharpSizes.emptyText == "No sharp sizes yet. Add sizes below and install them.")
         #expect(SharpSizes.mirroredText == "Switching sizes is off while this display mirrors another.")
         #expect(SharpSizes(rows: [], hiddenOddCount: 2, hasToggleableOdd: true).oddSizesToggleText == "Show odd sizes (2)")

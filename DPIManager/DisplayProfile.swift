@@ -49,9 +49,9 @@ struct DisplayProfile: Equatable, DisplayModelIdentified {
         var extra: [PixelSize]?
     }
 
-    /// The widest HiDPI backing store reported for the base M1 and M2 (not tested
-    /// here). Used as a cap for every chip until the limits of others are checked.
-    static let maxBackingWidth: UInt32 = 6144
+    /// The base M1's external framebuffer limit, used for displays whose framebuffer doesn't
+    /// report one (`Display.maxBackingSize`).
+    static let fallbackBackingLimit = PixelSize(width: 6144, height: 4608)
 
     /// Plain 2x only: the plain entry alone gives the HiDPI mode, and Apple's own
     /// overrides never use the 0x4/0x00800000 flags that DPIManager used to add.
@@ -87,8 +87,11 @@ struct DisplayProfile: Equatable, DisplayModelIdentified {
     /// detected one, for a size the user entered.
     static func defaultProfile(for display: Display, nativeSize: PixelSize?) -> DisplayProfile? {
         guard let native = nativeSize else { return nil }
-        let ratioWidth = native.reducedRatio.width
-        let largestWidth = min(native.width, maxBackingWidth / 2) / ratioWidth * ratioWidth
+        let ratio = native.reducedRatio
+        let ratioWidth = ratio.width
+        let limit = display.backingLimit
+        let largestK = min(native.width / ratioWidth, limit.width / 2 / ratioWidth, limit.height / 2 / ratio.height)
+        let largestWidth = largestK * ratioWidth
         guard largestWidth > 0 else { return nil }
 
         let step = (32 + ratioWidth - 1) / ratioWidth
