@@ -937,7 +937,7 @@ struct AppModelTests {
         #expect(!setup.model.isAwaitingReplug(Self.acer))
     }
 
-    @Test func installedSizesOnlyWhenTheSavedProfileIsInstalled() throws {
+    @Test func installedSizesComeFromTheInstalledFile() throws {
         let acerMode = Self.hiDPI(1600, 900)
         let dellMode = Self.hiDPI(2560, 1080)
         let acer = Self.display(id: 2, name: "Acer", vendor: 0x472, product: 0xEAA,
@@ -962,11 +962,20 @@ struct AppModelTests {
         #expect(acerRows.filter { $0.mode != nil } == [SharpSizeRow(size: Self.size(1600, 900), mode: acerMode, isCurrent: true)])
         #expect(acerRows.filter { $0.mode == nil }.count == savedSizes.count - 1)
 
+        // A file that differs from the saved profile, or that no profile made, still says what
+        // it asks for. Its 3440x1440 entry, no wider than the panel, may be a 1x size.
         #expect(setup.model.savedStatus(for: dell) == .differs)
-        #expect(setup.model.sharpSizes(for: dell).rows == [SharpSizeRow(size: Self.size(2560, 1080), mode: dellMode, isCurrent: true)])
+        #expect(setup.model.sharpSizes(for: dell).rows == [
+            SharpSizeRow(size: Self.size(1935, 810), mode: nil, isCurrent: false),
+            SharpSizeRow(size: Self.size(2365, 990), mode: nil, isCurrent: false),
+            SharpSizeRow(size: Self.size(2560, 1080), mode: dellMode, isCurrent: true),
+            SharpSizeRow(size: Self.size(2580, 1080), mode: nil, isCurrent: false),
+            SharpSizeRow(size: Self.size(2752, 1152), mode: nil, isCurrent: false),
+            SharpSizeRow(size: Self.size(3440, 1440), mode: nil, isCurrent: false),
+        ])
 
         #expect(setup.model.savedStatus(for: other) == .unmanaged)
-        #expect(setup.model.sharpSizes(for: other).rows == [SharpSizeRow(size: Self.size(1600, 900), mode: acerMode, isCurrent: true)])
+        #expect(setup.model.sharpSizes(for: other).rows == acerRows)
 
         #expect(setup.model.savedStatus(for: fresh) == .notInstalled)
         #expect(setup.model.sharpSizes(for: fresh).rows == [SharpSizeRow(size: Self.size(1600, 900), mode: acerMode, isCurrent: true)])
@@ -993,7 +1002,7 @@ struct AppModelTests {
         #expect(withOdd.hiddenOddCount == 0 && withOdd.hasToggleableOdd)
     }
 
-    @Test func installedSizesRequireATwoXVariant() throws {
+    @Test func installedEntriesNoWiderThanThePanelAreLeftOut() throws {
         let acerMode = Self.hiDPI(1600, 900)
         let acer = Self.display(id: 2, name: "Acer", vendor: 0x472, product: 0xEAA,
                                 currentMode: acerMode, modes: [acerMode])
@@ -1005,6 +1014,7 @@ struct AppModelTests {
         try setup.overrides.install(oneXOnly.fileContents(), for: acer)
         setup.model.refresh()
 
+        // 1x entries no wider than the panel may only be 1x sizes, so nothing shows as missing.
         #expect(setup.model.savedStatus(for: acer) == .current)
         #expect(setup.model.sharpSizes(for: acer).rows == [
             SharpSizeRow(size: Self.size(1600, 900), mode: acerMode, isCurrent: true),

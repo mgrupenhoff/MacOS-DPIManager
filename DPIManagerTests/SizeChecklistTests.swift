@@ -30,6 +30,7 @@ struct SizeChecklistTests {
             current: nil,
             installedPixels: [],
             backingLimit: DisplayProfile.fallbackBackingLimit,
+            backingLimitIsMeasured: false,
             showOdd: false
         )
 
@@ -55,6 +56,7 @@ struct SizeChecklistTests {
             current: nil,
             installedPixels: [],
             backingLimit: DisplayProfile.fallbackBackingLimit,
+            backingLimitIsMeasured: false,
             showOdd: false
         )
 
@@ -88,6 +90,7 @@ struct SizeChecklistTests {
             current: nil,
             installedPixels: installed,
             backingLimit: DisplayProfile.fallbackBackingLimit,
+            backingLimitIsMeasured: false,
             showOdd: false
         )
         #expect(unchecked.rows.first { $0.size == size(1600, 900) } == SizeChecklistRow(
@@ -101,6 +104,7 @@ struct SizeChecklistTests {
             current: nil,
             installedPixels: installed,
             backingLimit: DisplayProfile.fallbackBackingLimit,
+            backingLimitIsMeasured: false,
             showOdd: false
         )
         #expect(checked.rows.first { $0.size == size(1600, 900) } == SizeChecklistRow(
@@ -118,6 +122,7 @@ struct SizeChecklistTests {
             current: nil,
             installedPixels: nil,
             backingLimit: DisplayProfile.fallbackBackingLimit,
+            backingLimitIsMeasured: false,
             showOdd: false
         )
         #expect(unchecked.rows.allSatisfy { !$0.isLocked })
@@ -133,6 +138,7 @@ struct SizeChecklistTests {
             current: nil,
             installedPixels: nil,
             backingLimit: DisplayProfile.fallbackBackingLimit,
+            backingLimitIsMeasured: false,
             showOdd: false
         )
         #expect(checked.rows.allSatisfy { !$0.isLocked })
@@ -153,6 +159,7 @@ struct SizeChecklistTests {
             current: nil,
             installedPixels: installed,
             backingLimit: DisplayProfile.fallbackBackingLimit,
+            backingLimitIsMeasured: false,
             showOdd: false
         )
         #expect(!hidden.rows.contains { $0.size == size(1296, 729) })
@@ -166,6 +173,7 @@ struct SizeChecklistTests {
             current: nil,
             installedPixels: installed,
             backingLimit: DisplayProfile.fallbackBackingLimit,
+            backingLimitIsMeasured: false,
             showOdd: true
         )
         #expect(shown.rows.first { $0.size == size(1296, 729) } == SizeChecklistRow(
@@ -183,6 +191,7 @@ struct SizeChecklistTests {
             current: nil,
             installedPixels: [],
             backingLimit: DisplayProfile.fallbackBackingLimit,
+            backingLimitIsMeasured: false,
             showOdd: false
         )
 
@@ -203,6 +212,7 @@ struct SizeChecklistTests {
             current: nil,
             installedPixels: [],
             backingLimit: DisplayProfile.fallbackBackingLimit,
+            backingLimitIsMeasured: false,
             showOdd: true
         )
 
@@ -225,6 +235,7 @@ struct SizeChecklistTests {
             current: hiDPI(1600, 900),
             installedPixels: [],
             backingLimit: DisplayProfile.fallbackBackingLimit,
+            backingLimitIsMeasured: false,
             showOdd: false
         )
         #expect(sharp.rows.filter(\.isInUse).map(\.size) == [size(1600, 900)])
@@ -236,6 +247,7 @@ struct SizeChecklistTests {
             current: oneX(1920, 1080),
             installedPixels: [],
             backingLimit: DisplayProfile.fallbackBackingLimit,
+            backingLimitIsMeasured: false,
             showOdd: false
         )
         #expect(nonSharp.rows.allSatisfy { !$0.isInUse })
@@ -249,6 +261,7 @@ struct SizeChecklistTests {
             current: nil,
             installedPixels: [],
             backingLimit: DisplayProfile.fallbackBackingLimit,
+            backingLimitIsMeasured: false,
             showOdd: false
         )
 
@@ -266,6 +279,7 @@ struct SizeChecklistTests {
             current: nil,
             installedPixels: [],
             backingLimit: DisplayProfile.fallbackBackingLimit,
+            backingLimitIsMeasured: false,
             showOdd: false
         )
 
@@ -281,6 +295,7 @@ struct SizeChecklistTests {
             current: nil,
             installedPixels: [],
             backingLimit: DisplayProfile.fallbackBackingLimit,
+            backingLimitIsMeasured: false,
             showOdd: true
         )
         #expect(withOdd.rows.first?.size == size(1920, 1080))
@@ -296,6 +311,7 @@ struct SizeChecklistTests {
             current: nil,
             installedPixels: [],
             backingLimit: DisplayProfile.fallbackBackingLimit,
+            backingLimitIsMeasured: false,
             showOdd: false
         )
 
@@ -315,6 +331,7 @@ struct SizeChecklistTests {
             current: nil,
             installedPixels: [size(1872, 1053), size(1920, 1080)],
             backingLimit: DisplayProfile.fallbackBackingLimit,
+            backingLimitIsMeasured: false,
             showOdd: true
         )
 
@@ -335,6 +352,7 @@ struct SizeChecklistTests {
             current: nil,
             installedPixels: [],
             backingLimit: DisplayProfile.fallbackBackingLimit,
+            backingLimitIsMeasured: false,
             showOdd: false
         )
         #expect(!hidden.rows.contains { $0.size == size(1024, 576) })
@@ -348,6 +366,7 @@ struct SizeChecklistTests {
             current: nil,
             installedPixels: [],
             backingLimit: DisplayProfile.fallbackBackingLimit,
+            backingLimitIsMeasured: false,
             showOdd: true
         )
         // The count is every row the link reveals, including the locked one.

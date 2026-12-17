@@ -168,6 +168,8 @@ struct DisplayTextTests {
         #expect(row(.ownedByMacOS).tagText == "macOS offers this size itself")
         #expect(row(.availableNow).tagText == "available now")
         #expect(row(.willBeRemoved).tagText == "available now, will be removed")
+        #expect(row(.tooLarge(measured: true)).tagText == "too large for this Mac to draw sharp")
+        #expect(row(.tooLarge(measured: false)).tagText == "may be too large for base M1 and M2 Macs")
 
         #expect(row(.none, inUse: true).tagText == "in use")
         #expect(row(.ownedByMacOS, inUse: true).tagText == "macOS offers this size itself · in use")

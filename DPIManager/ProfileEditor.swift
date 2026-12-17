@@ -143,6 +143,7 @@ final class ProfileEditor {
             current: display.currentMode,
             installedPixels: installedPixels,
             backingLimit: display.backingLimit,
+            backingLimitIsMeasured: display.maxBackingSize != nil,
             showOdd: showsOddSizes
         )
     }
@@ -180,15 +181,6 @@ final class ProfileEditor {
         guard let text = typedCustomSizesText else { return nil }
         let invalid = Self.parseSizes(text).invalid
         return invalid.isEmpty ? nil : "Not a size: \(invalid.joined(separator: ", "))"
-    }
-
-    /// Set when a size is too large to draw at 2× within the display's framebuffer limit.
-    var oversizeWarning: String? {
-        let limit = display.backingLimit
-        guard resultingSizes.contains(where: { !$0.fitsHiDPI(within: limit) }) else { return nil }
-        return display.maxBackingSize == nil
-            ? "Larger than \(limit.displayText) at double resolution, the limit of base M1 and M2 Macs; may not appear on those."
-            : "Larger than this Mac can draw sharp on this monitor (\(limit.displayText) at double resolution); macOS won't offer it."
     }
 
     /// The draft's native size, else the detected one.

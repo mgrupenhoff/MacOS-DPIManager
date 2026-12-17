@@ -180,6 +180,8 @@ extension SizeChecklistRow {
         case .ownedByMacOS: "macOS offers this size itself"
         case .availableNow: "available now"
         case .willBeRemoved: "available now, will be removed"
+        case .tooLarge(measured: true): "too large for this Mac to draw sharp"
+        case .tooLarge(measured: false): "may be too large for base M1 and M2 Macs"
         }
         let parts = [base, isInUse ? "in use" : nil].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")

@@ -29,7 +29,6 @@ struct SizesSection: View {
             if let hiddenOddLine = checklist.hiddenOddLine {
                 Caption(hiddenOddLine, color: Theme.warning)
             }
-            if let warning = editor.oversizeWarning { Caption(warning, color: Theme.warning) }
         }
     }
 }
@@ -71,7 +70,7 @@ private struct SizeChecklistRowView: View {
 
     private var tagColor: Color {
         switch row.tag {
-        case .willBeRemoved: Theme.warning
+        case .willBeRemoved, .tooLarge: Theme.warning
         case .ownedByMacOS: Theme.textTertiary
         case .availableNow, .none: Theme.textSecondary
         }

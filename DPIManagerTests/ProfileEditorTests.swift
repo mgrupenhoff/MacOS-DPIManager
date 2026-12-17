@@ -217,24 +217,23 @@ struct ProfileEditorTests {
         #expect(!editor.needsSave)
     }
 
-    @Test func oversizedSizesWarnWithoutBlocking() {
+    @Test func oversizedSizesAreTaggedWithoutBlocking() {
         let editor = ProfileEditor(saved: nil, display: Self.display())
-        #expect(editor.oversizeWarning == nil)
+        #expect(!editor.checklist.rows.contains { if case .tooLarge = $0.tag { true } else { false } })
         editor.customSizesText = "3200x1800"
-        #expect(editor.oversizeWarning
-                == "Larger than 6144×4608 at double resolution, the limit of base M1 and M2 Macs; may not appear on those.")
+        let row = editor.checklist.rows.first { $0.size == Self.size(3200, 1800) }
+        #expect(row?.tag == .tooLarge(measured: false))
         #expect(editor.blockingReason == nil)
     }
 
-    @Test func oversizeWarningUsesTheDetectedLimit() {
+    @Test func oversizeTagUsesTheDetectedLimit() {
         var display = Self.display()
         display.maxBackingSize = Self.size(7680, 4320)
         let editor = ProfileEditor(saved: nil, display: display)
-        editor.customSizesText = "3200x1800"
-        #expect(editor.oversizeWarning == nil)
         editor.customSizesText = "3200x1800, 3840x2400"
-        #expect(editor.oversizeWarning
-                == "Larger than this Mac can draw sharp on this monitor (7680×4320 at double resolution); macOS won't offer it.")
+        let tags = Dictionary(uniqueKeysWithValues: editor.checklist.rows.map { ($0.size, $0.tag) })
+        #expect(tags[Self.size(3200, 1800)] == SizeChecklistRow.Tag.none)
+        #expect(tags[Self.size(3840, 2400)] == .tooLarge(measured: true))
     }
 
     // MARK: Default size
