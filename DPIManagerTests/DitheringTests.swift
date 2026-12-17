@@ -1,3 +1,4 @@
+import Foundation
 import IOKit
 import Testing
 @testable import DPIManager
@@ -106,5 +107,16 @@ struct DitheringTests {
         #expect(Dithering.summary([on1, on2, missing]) == "On.")
         #expect(Dithering.summary([off1, on1]) == "Off on 1 of 2 displays.")
         #expect(Dithering.summary([off1, off2, on1, missing]) == "Off on 2 of 3 displays.")
+    }
+
+    @Test func boolValueDecodesKnownForms() {
+        #expect(Dithering.boolValue(kCFBooleanTrue as Any) == true)
+        #expect(Dithering.boolValue(kCFBooleanFalse as Any) == false)
+        #expect(Dithering.boolValue(NSNumber(value: 1)) == true)
+        #expect(Dithering.boolValue(NSNumber(value: 0)) == false)
+        #expect(Dithering.boolValue(Data([1, 0, 0, 0])) == true)
+        #expect(Dithering.boolValue(Data([0, 0, 0, 0])) == false)
+        #expect(Dithering.boolValue(Data()) == nil)
+        #expect(Dithering.boolValue("Yes") == nil)
     }
 }

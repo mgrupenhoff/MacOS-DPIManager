@@ -93,7 +93,20 @@ enum Dithering {
     }
 
     private static func boolProperty(_ key: String, on service: io_registry_entry_t) -> Bool? {
-        IORegistryEntryCreateCFProperty(service, key as CFString, kCFAllocatorDefault, 0)?
-            .takeRetainedValue() as? Bool
+        IORegistryEntryCreateCFProperty(service, key as CFString, kCFAllocatorDefault, 0)
+            .flatMap { boolValue($0.takeRetainedValue()) }
+    }
+
+    /// Decodes an IORegistry property value as a Bool. Drivers store flags as booleans, numbers or
+    /// raw data (any non-zero byte means true). Returns nil for empty data and unrecognized types.
+    static func boolValue(_ value: Any) -> Bool? {
+        switch value {
+        case let data as Data:
+            data.isEmpty ? nil : data.contains { $0 != 0 }
+        case let number as NSNumber:
+            number.boolValue
+        default:
+            nil
+        }
     }
 }
