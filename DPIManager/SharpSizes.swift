@@ -1,7 +1,7 @@
 import Foundation
 
-/// One row of the sharp-sizes list. A nil `mode` means the size is installed by the
-/// saved profile but macOS doesn't currently offer it as a sharp desktop mode.
+/// One row of the sharp-sizes list. A nil `mode` means the installed override asks for
+/// the size but macOS doesn't currently offer it as a sharp desktop mode.
 struct SharpSizeRow: Equatable, Identifiable {
     let size: PixelSize
     let mode: DisplayMode?
@@ -11,7 +11,7 @@ struct SharpSizeRow: Equatable, Identifiable {
 }
 
 /// The filtered sharp (HiDPI) desktop-usable size rows offered for a display, plus
-/// disabled rows for installed profile sizes that macOS doesn't offer and counts for
+/// disabled rows for installed override sizes that macOS doesn't offer and counts for
 /// odd sizes that can be shown or hidden.
 struct SharpSizes: Equatable {
     let rows: [SharpSizeRow]

@@ -127,26 +127,25 @@ final class AppModel {
 
     // MARK: Sharp sizes and switching
 
-    /// Sharp desktop modes offered for `display`, plus disabled rows for installed sizes macOS
-    /// doesn't offer when the display's saved profile is installed.
+    /// Sharp desktop modes offered for `display`, plus disabled rows for sizes its installed
+    /// override asks for that macOS doesn't offer.
     func sharpSizes(for display: Display, includeOdd: Bool = false) -> SharpSizes {
-        let installedSizes: [PixelSize]
-        if !display.isBuiltin,
-           savedStatus(for: display) == .current,
-           let saved = editors[display.modelID]?.saved,
-           (saved.variants ?? DisplayProfile.defaultVariants).contains(where: { $0.scale == 2 }),
-           let resolved = try? saved.resolvedSizes() {
-            installedSizes = resolved
-        } else {
-            installedSizes = []
-        }
-        return SharpSizes.rows(
+        SharpSizes.rows(
             modes: display.modes,
             current: display.currentMode,
-            installedSizes: installedSizes,
+            installedSizes: display.isBuiltin ? [] : installedSharpSizes(for: display),
             nativeSize: display.nativeSize,
             includeOdd: includeOdd
         )
+    }
+
+    /// The sharp sizes the installed override asks for: half of each entry wider than the panel,
+    /// which can only be a 2x entry. Narrower entries may be 1x sizes, whose halves macOS needn't
+    /// offer, so they're left out rather than shown as missing.
+    private func installedSharpSizes(for display: Display) -> [PixelSize] {
+        guard let native = display.nativeSize,
+              let pixels = editors[display.modelID]?.installedPixels else { return [] }
+        return pixels.filter { $0.width > native.width }.compactMap(\.halved)
     }
 
     /// True after an install until the monitor is unplugged: macOS hasn't loaded the new override yet.
