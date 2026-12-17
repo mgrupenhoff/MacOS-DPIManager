@@ -7,6 +7,9 @@ struct Framebuffer: Equatable, Sendable {
     let isExternal: Bool
     /// Value of the `enableDither` property, or nil when the service does not expose it.
     let ditherEnabled: Bool?
+
+    /// `built-in` or `external`, as the `dithering` command and the watcher log name it.
+    var kind: String { isExternal ? "external" : "built-in" }
 }
 
 /// Reads and writes temporal dithering (`enableDither`) on Apple Silicon framebuffers through IOKit.
