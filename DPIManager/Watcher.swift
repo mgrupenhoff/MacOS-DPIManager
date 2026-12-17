@@ -144,7 +144,12 @@ enum Watcher {
         }
 
         log("Started \(environment.executablePath).")
-        MainActor.assumeIsolated { _ = NSApplication.shared.setActivationPolicy(.prohibited) }
+        let appDelegate = MainActor.assumeIsolated {
+            let appDelegate = QuitGuard(log: log)
+            NSApplication.shared.delegate = appDelegate
+            _ = NSApplication.shared.setActivationPolicy(.prohibited)
+            return appDelegate
+        }
         runJobs(trigger: "start")
 
         let debouncer = Debouncer(delay: debounceDelay) { reasons in
@@ -164,7 +169,7 @@ enum Watcher {
         }
         let executableSource = watchExecutable(at: environment.executablePath, agent: agent, log: log)
 
-        withExtendedLifetime((debouncer, wakeObserver, executableSource)) {
+        withExtendedLifetime((appDelegate, debouncer, wakeObserver, executableSource)) {
             MainActor.assumeIsolated { NSApplication.shared.run() }
         }
         // `run()` returns only if something stopped the app; fail so launchd starts the watcher again.
@@ -207,4 +212,31 @@ enum Watcher {
         source.resume()
         return source
     }
+}
+
+/// Turns down a Quit Apple event sent to the watcher, as `quit app id "…"` does to every process
+/// with the app's bundle ID. Accepting one would exit 0, and launchd restarts the watcher only
+/// after a failure. Quits sent by logout, restart or shutdown go through.
+@MainActor
+private final class QuitGuard: NSObject, NSApplicationDelegate {
+    private let log: (String) -> Void
+
+    init(log: @escaping (String) -> Void) {
+        self.log = log
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let reason = NSAppleEventManager.shared().currentAppleEvent?
+            .attributeDescriptor(forKeyword: kAEQuitReason)?.enumCodeValue
+        if let reason, Self.sessionEndingReasons.contains(reason) {
+            return .terminateNow
+        }
+        log("Ignored a request to quit; the setting or Login Items turns the watcher off.")
+        return .terminateCancel
+    }
+
+    private static let sessionEndingReasons: Set<OSType> = [
+        OSType(kAELogOut), OSType(kAEReallyLogOut), OSType(kAEShowRestartDialog), OSType(kAERestart),
+        OSType(kAEShowShutdownDialog), OSType(kAEShutDown),
+    ]
 }
