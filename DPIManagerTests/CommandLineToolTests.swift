@@ -209,7 +209,7 @@ struct CommandLineToolTests {
         )
         let agent = WatcherAgent(environment: agentEnvironment)
         try FileManager.default.createDirectory(at: agent.plistURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try WatcherAgent.plistData(label: agent.label, executablePath: agentEnvironment.executablePath).write(to: agent.plistURL)
+        try WatcherAgent.plistData(bundleID: agentEnvironment.bundleID, executablePath: agentEnvironment.executablePath).write(to: agent.plistURL)
         let env = CommandLineTool.Environment(
             config: ProfileConfig(displays: [], settings: AppSettings(dithering: .off)),
             dithering: Dithering.Environment(

@@ -508,7 +508,7 @@ struct DitheringSettingsTests {
     }
 
     private func writePlist(to url: URL, executablePath: String) throws {
-        let data = try WatcherAgent.plistData(label: Self.label, executablePath: executablePath)
+        let data = try WatcherAgent.plistData(bundleID: Self.bundleID, executablePath: executablePath)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try data.write(to: url)
     }

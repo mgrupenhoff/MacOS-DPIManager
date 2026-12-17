@@ -64,7 +64,9 @@ struct WatcherAgent {
     }
 
     /// The launchd job label, derived from the bundle identifier.
-    var label: String { "\(environment.bundleID).watcher" }
+    var label: String { Self.label(bundleID: environment.bundleID) }
+
+    static func label(bundleID: String) -> String { "\(bundleID).watcher" }
 
     /// The plist path under the user's `LaunchAgents` directory.
     var plistURL: URL {
@@ -81,10 +83,12 @@ struct WatcherAgent {
         return path.hasPrefix("/Applications/") || path.hasPrefix(userApplications)
     }
 
-    /// Encodes the LaunchAgent property list as XML.
-    static func plistData(label: String, executablePath: String) throws -> Data {
+    /// Encodes the LaunchAgent property list as XML. `AssociatedBundleIdentifiers` makes
+    /// Login Items show the app's name and icon for the agent.
+    static func plistData(bundleID: String, executablePath: String) throws -> Data {
         let plist: [String: Any] = [
-            "Label": label,
+            "Label": label(bundleID: bundleID),
+            "AssociatedBundleIdentifiers": [bundleID],
             "ProgramArguments": [executablePath, "watch"],
             "RunAtLoad": true,
             "KeepAlive": ["SuccessfulExit": false],
@@ -114,7 +118,7 @@ struct WatcherAgent {
             if isDisabled() {
                 return .unchanged
             }
-            let desired = try Self.plistData(label: label, executablePath: environment.executablePath)
+            let desired = try Self.plistData(bundleID: environment.bundleID, executablePath: environment.executablePath)
             let loaded = isLoaded()
             if loaded, (try? Data(contentsOf: plistURL)) == desired {
                 return .unchanged

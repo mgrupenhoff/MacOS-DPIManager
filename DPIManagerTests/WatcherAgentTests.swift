@@ -9,7 +9,7 @@ struct WatcherAgentTests {
     private static let appsExecutable = "/Applications/DPIManager.app/Contents/MacOS/DPIManager"
 
     @Test func plistHasExactKeys() throws {
-        let data = try WatcherAgent.plistData(label: Self.label, executablePath: Self.appsExecutable)
+        let data = try WatcherAgent.plistData(bundleID: Self.bundleID, executablePath: Self.appsExecutable)
         var format: PropertyListSerialization.PropertyListFormat = .binary
         let decoded = try #require(
             PropertyListSerialization.propertyList(from: data, format: &format) as? NSDictionary
@@ -18,6 +18,7 @@ struct WatcherAgentTests {
         #expect(format == .xml)
         let expected: NSDictionary = [
             "Label": Self.label,
+            "AssociatedBundleIdentifiers": [Self.bundleID],
             "ProgramArguments": [Self.appsExecutable, "watch"],
             "RunAtLoad": true,
             "KeepAlive": ["SuccessfulExit": false],
@@ -63,7 +64,7 @@ struct WatcherAgentTests {
 
         #expect(result == .installed)
         let written = try Data(contentsOf: agent.plistURL)
-        #expect(written == (try WatcherAgent.plistData(label: Self.label, executablePath: Self.appsExecutable)))
+        #expect(written == (try WatcherAgent.plistData(bundleID: Self.bundleID, executablePath: Self.appsExecutable)))
 
         let printCall = ["print", "gui/501/\(Self.label)"]
         let bootstrapCall = ["bootstrap", "gui/501", agent.plistURL.path]
@@ -87,7 +88,7 @@ struct WatcherAgentTests {
 
         #expect(result == .installed)
         let written = try Data(contentsOf: agent.plistURL)
-        #expect(written == (try WatcherAgent.plistData(label: Self.label, executablePath: Self.appsExecutable)))
+        #expect(written == (try WatcherAgent.plistData(bundleID: Self.bundleID, executablePath: Self.appsExecutable)))
 
         let bootoutIndex = try #require(calls.firstIndex(of: ["bootout", "gui/501/\(Self.label)"]))
         let bootstrapIndex = try #require(calls.firstIndex(of: ["bootstrap", "gui/501", agent.plistURL.path]))
@@ -401,7 +402,7 @@ struct WatcherAgentTests {
 
     @discardableResult
     private func writePlist(to url: URL, executablePath: String) throws -> Data {
-        let data = try WatcherAgent.plistData(label: Self.label, executablePath: executablePath)
+        let data = try WatcherAgent.plistData(bundleID: Self.bundleID, executablePath: executablePath)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try data.write(to: url)
         return data
