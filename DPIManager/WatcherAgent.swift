@@ -24,6 +24,7 @@ struct WatcherAgent {
         var homeDirectory: URL
         var uid: uid_t
         var launchctl: ([String]) -> (status: Int32, output: String)
+        var sleep: (TimeInterval) -> Void = Thread.sleep(forTimeInterval:)
 
         static var live: Environment {
             Environment(
@@ -31,7 +32,8 @@ struct WatcherAgent {
                 executablePath: Bundle.main.executablePath ?? "",
                 homeDirectory: FileManager.default.homeDirectoryForCurrentUser,
                 uid: getuid(),
-                launchctl: WatcherAgent.runLaunchctl
+                launchctl: WatcherAgent.runLaunchctl,
+                sleep: Thread.sleep(forTimeInterval:)
             )
         }
     }
@@ -51,6 +53,9 @@ struct WatcherAgent {
         case removed
         case skipped(String)
     }
+
+    private static let unloadPollAttempts = 20
+    private static let unloadPollInterval: TimeInterval = 0.1
 
     private let environment: Environment
 
@@ -115,7 +120,9 @@ struct WatcherAgent {
                 return .unchanged
             }
             if loaded {
-                _ = environment.launchctl(["bootout", serviceTarget])
+                if try bootout() {
+                    waitForUnload()
+                }
             }
             try FileManager.default.createDirectory(
                 at: plistURL.deletingLastPathComponent(),
@@ -135,7 +142,7 @@ struct WatcherAgent {
 
         let loaded = isLoaded()
         if loaded {
-            _ = environment.launchctl(["bootout", serviceTarget])
+            try bootout()
         }
         let hadPlist = FileManager.default.fileExists(atPath: plistURL.path)
         if hadPlist {
@@ -151,6 +158,27 @@ struct WatcherAgent {
 
     private var domain: String { "gui/\(environment.uid)" }
     private var serviceTarget: String { "\(domain)/\(label)" }
+
+    /// Unloads the service from launchd, tolerating "already not loaded" (exit 3 / 113).
+    /// Returns true if launchd performed an unload (exit 0), or false if it was already unloaded.
+    @discardableResult
+    private func bootout() throws -> Bool {
+        let result = environment.launchctl(["bootout", serviceTarget])
+        if result.status == 0 { return true }
+        if result.status == 3 || result.status == 113 { return false }
+        throw WatcherAgentError.launchctlFailed(
+            subcommand: "bootout",
+            status: result.status,
+            output: result.output
+        )
+    }
+
+    private func waitForUnload() {
+        for _ in 0..<Self.unloadPollAttempts {
+            if !isLoaded() { return }
+            environment.sleep(Self.unloadPollInterval)
+        }
+    }
 
     private func isLoaded() -> Bool {
         environment.launchctl(["print", serviceTarget]).status == 0

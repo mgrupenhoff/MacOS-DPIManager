@@ -296,11 +296,97 @@ struct WatcherAgentTests {
         #expect(calls.isEmpty)
     }
 
+    @Test func removeKeepsPlistWhenBootoutFails() throws {
+        let home = try TempRoot()
+        let message = "Boot-out failed: 5: Input/output error"
+        let agent = makeAgent(home: home.url) { args in
+            switch args.first {
+            case "print": return (0, "")
+            case "bootout": return (5, "\(message)\n")
+            default: return (0, "")
+            }
+        }
+        try writePlist(to: agent.plistURL, executablePath: Self.appsExecutable)
+
+        do {
+            _ = try agent.reconcile(enabled: false)
+            Issue.record("Expected reconcile(enabled: false) to throw when bootout fails")
+        } catch let error as WatcherAgentError {
+            #expect(error == .launchctlFailed(subcommand: "bootout", status: 5, output: "\(message)\n"))
+            #expect(error.localizedDescription.contains(message))
+        }
+        #expect(FileManager.default.fileExists(atPath: agent.plistURL.path))
+    }
+
+    @Test func removeToleratesNotLoaded() throws {
+        let home = try TempRoot()
+        for status: Int32 in [3, 113] {
+            let agent = makeAgent(home: home.url) { args in
+                switch args.first {
+                case "print": return (0, "")
+                case "bootout": return (status, "Boot-out failed: \(status): No such process\n")
+                default: return (0, "")
+                }
+            }
+            try writePlist(to: agent.plistURL, executablePath: Self.appsExecutable)
+
+            let result = try agent.reconcile(enabled: false)
+
+            #expect(result == .removed)
+            #expect(!FileManager.default.fileExists(atPath: agent.plistURL.path))
+        }
+    }
+
+    @Test func waitsForUnloadBeforeBootstrap() throws {
+        let home = try TempRoot()
+        let oldExecutable = home.url.appendingPathComponent("Applications/DPIManager.app/Contents/MacOS/DPIManager").path
+        var calls: [[String]] = []
+        var sleeps: [TimeInterval] = []
+        var bootedOut = false
+        var printsAfterBootout = 0
+
+        let agent = makeAgent(
+            home: home.url,
+            executablePath: Self.appsExecutable,
+            sleep: { sleeps.append($0) }
+        ) { args in
+            calls.append(args)
+            switch args.first {
+            case "print":
+                guard bootedOut else { return (0, "") }
+                printsAfterBootout += 1
+                return printsAfterBootout <= 2 ? (0, "") : (113, "Could not find service")
+            case "bootout":
+                bootedOut = true
+                return (0, "")
+            default:
+                return (0, "")
+            }
+        }
+        try writePlist(to: agent.plistURL, executablePath: oldExecutable)
+
+        let result = try agent.reconcile(enabled: true)
+
+        #expect(result == .installed)
+        #expect(printsAfterBootout == 3)
+        #expect(sleeps == [0.1, 0.1])
+
+        let bootoutIndex = try #require(calls.firstIndex(of: ["bootout", "gui/501/\(Self.label)"]))
+        let bootstrapIndex = try #require(calls.firstIndex(of: ["bootstrap", "gui/501", agent.plistURL.path]))
+        let postBootoutPrintIndices = calls.indices.filter { index in
+            index > bootoutIndex && calls[index] == ["print", "gui/501/\(Self.label)"]
+        }
+        #expect(postBootoutPrintIndices.count == 3)
+        let thirdPrintIndex = try #require(postBootoutPrintIndices.dropFirst(2).first)
+        #expect(bootstrapIndex > thirdPrintIndex)
+    }
+
     // MARK: - Helpers
 
     private func makeAgent(
         home: URL,
         executablePath: String = WatcherAgentTests.appsExecutable,
+        sleep: @escaping (TimeInterval) -> Void = { _ in },
         launchctl: @escaping ([String]) -> (status: Int32, output: String) = { _ in (0, "") }
     ) -> WatcherAgent {
         WatcherAgent(environment: WatcherAgent.Environment(
@@ -308,7 +394,8 @@ struct WatcherAgentTests {
             executablePath: executablePath,
             homeDirectory: home,
             uid: Self.uid,
-            launchctl: launchctl
+            launchctl: launchctl,
+            sleep: sleep
         ))
     }
 

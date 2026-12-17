@@ -216,11 +216,15 @@ struct DitheringSettingsTests {
         #expect(setCalls.count == 2)
         #expect(model.message != nil)
         #expect(model.message?.contains("built-in") == true)
-        #expect(model.saved == .system)
-        #expect(model.statusLines == ["Off on 1 of 2 displays."])
+        #expect(model.saved == .off)
+        #expect(try ProfileConfig.load(from: configURL).settings.dithering == .off)
+        #expect(model.statusLines == [
+            "Off on 1 of 2 displays.",
+            "The background agent isn't running; dithering returns after a restart.",
+        ])
     }
 
-    @Test func applyReconcileFailureReportsAndLeavesSavedUnchanged() throws {
+    @Test func applyReconcileFailureReportsAndStillSaves() throws {
         let root = try TempRoot()
         let configURL = root.url.appendingPathComponent("config.json")
         var enabled = true
@@ -248,8 +252,38 @@ struct DitheringSettingsTests {
         model.apply()
 
         #expect(model.message?.contains("Bootstrap failed") == true)
-        #expect(model.saved == .system)
-        #expect(model.statusLines == ["Off on 1 display."])
+        #expect(model.saved == .off)
+        #expect(try ProfileConfig.load(from: configURL).settings.dithering == .off)
+        #expect(model.statusLines == [
+            "Off on 1 display.",
+            "The background agent isn't running; dithering returns after a restart.",
+        ])
+    }
+
+    @Test func enforcementFailureStillSaves() throws {
+        let root = try TempRoot()
+        let configURL = root.url.appendingPathComponent("config.json")
+
+        let env = makeEnvironment(
+            configURL: configURL,
+            home: root.url,
+            framebuffers: { [Framebuffer(registryID: 1, isExternal: false, ditherEnabled: true)] },
+            setDither: { _, _ in KERN_FAILURE },
+            launchctl: { args in
+                if args.first == "print" { return (113, "Could not find service") }
+                return (0, "")
+            }
+        )
+
+        let model = DitheringSettingsModel(environment: env)
+        model.load()
+        model.selection = .off
+        model.apply()
+
+        #expect(model.saved == .off)
+        #expect(model.message != nil)
+        #expect(!model.canApply)
+        #expect(try ProfileConfig.load(from: configURL).settings.dithering == .off)
     }
 
     @Test func disabledShowsLoginItemsHint() throws {

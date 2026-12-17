@@ -128,7 +128,7 @@ struct WatcherTests {
         let queue = DispatchQueue(label: "WatcherTests.debouncer")
         let recorder = Recorder()
         var fireTimes: [ContinuousClock.Instant] = []
-        let debouncer = Debouncer(delay: 0.05, queue: queue) { reasons in
+        let debouncer = Debouncer(delay: 0.15, queue: queue) { reasons in
             fireTimes.append(.now)
             recorder.events = reasons
         }
@@ -138,14 +138,14 @@ struct WatcherTests {
             lastSignal = .now
             debouncer.signal(index.isMultiple(of: 2) ? "display reconfigured" : "screens woke")
             // Blocking, not `Task.sleep`: on a cooperative pool busy with parallel tests, an async
-            // sleep can overshoot the 50 ms delay and split the burst.
+            // sleep can overshoot the 150 ms delay and split the burst.
             Thread.sleep(forTimeInterval: 0.01)
         }
-        try await Task.sleep(for: .milliseconds(300))
+        try await Task.sleep(for: .milliseconds(450))
 
         let fired = queue.sync { fireTimes }
         #expect(fired.count == 1)
-        #expect(try #require(fired.first) - lastSignal >= .milliseconds(50))
+        #expect(try #require(fired.first) - lastSignal >= .milliseconds(150))
         #expect(queue.sync { recorder.events } == ["display reconfigured", "screens woke"])
     }
 

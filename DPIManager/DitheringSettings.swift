@@ -53,29 +53,17 @@ final class DitheringSettingsModel {
     /// Reads `config.json`, resets the selection to the saved value, and refreshes live status.
     func load() {
         skippedMessage = nil
-        do {
-            let config = try ProfileConfig.load(from: environment.configURL)
-            isConfigReadable = true
+        if let config = readConfig() {
             saved = config.settings.dithering
-            selection = saved
             message = nil
-        } catch {
-            isConfigReadable = false
-            selection = saved
-            message = "Couldn't read config.json: \(error.localizedDescription)"
         }
+        selection = saved
         refreshStatus()
     }
 
     /// Saves the chosen setting, updates all framebuffers, reconciles the LaunchAgent, and refreshes status.
     func apply() {
-        var config: ProfileConfig
-        do {
-            config = try ProfileConfig.load(from: environment.configURL)
-            isConfigReadable = true
-        } catch {
-            isConfigReadable = false
-            message = "Couldn't read config.json: \(error.localizedDescription)"
+        guard var config = readConfig() else {
             refreshStatus()
             return
         }
@@ -88,6 +76,7 @@ final class DitheringSettingsModel {
             refreshStatus()
             return
         }
+        saved = selection
 
         var errors: [String] = []
         let changes = Dithering.apply(enabled: selection == .system, environment: environment.dithering)
@@ -107,13 +96,20 @@ final class DitheringSettingsModel {
             errors.append(error.localizedDescription)
         }
 
-        if errors.isEmpty {
-            saved = selection
-            message = nil
-        } else {
-            message = errors.joined(separator: " ")
-        }
+        message = errors.isEmpty ? nil : errors.joined(separator: " ")
         refreshStatus()
+    }
+
+    private func readConfig() -> ProfileConfig? {
+        do {
+            let config = try ProfileConfig.load(from: environment.configURL)
+            isConfigReadable = true
+            return config
+        } catch {
+            isConfigReadable = false
+            message = "Couldn't read config.json: \(error.localizedDescription)"
+            return nil
+        }
     }
 
     /// Refreshes live framebuffer, LaunchAgent, and Stillcolor status without changing `selection`.
