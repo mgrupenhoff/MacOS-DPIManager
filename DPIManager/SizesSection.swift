@@ -1,83 +1,82 @@
 import SwiftUI
 
-/// The range of sizes, the extra sizes and their warnings.
+/// The checklist of sizes to install and their warnings.
 struct SizesSection: View {
     @Bindable var editor: ProfileEditor
-    @State private var showsAll = false
 
     var body: some View {
+        let checklist = editor.checklist
         VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 4) {
-                SectionLabel("Sizes (looks like, sharp HiDPI)")
-                Caption("px/pt is native pixels per point: higher is sharper text and a bigger interface. 'odd' marks sizes macOS scales by an uneven ratio, which can look less uniform.")
-            }
-            if !editor.candidateSizes.isEmpty {
-                // Side by side when they fit; the annotated sizes make them too wide for a narrow window.
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 14) { pickers }
-                    VStack(alignment: .leading, spacing: 8) { pickers }
-                }
-                if editor.showsIncludeOddSizes {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Toggle("Include odd sizes", isOn: $editor.includeOddSizes)
-                            .toggleStyle(.checkbox)
-                            .font(.system(size: 12))
-                            .foregroundStyle(Theme.textPrimary)
-                        Caption("Less uniform: thin lines can look slightly uneven.")
+            if !checklist.rows.isEmpty {
+                Caption(SizeChecklist.sharpnessCaption)
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(checklist.rows) { row in
+                        if row.id != checklist.rows.first?.id { Hairline() }
+                        SizeChecklistRowView(row: row, nativeSize: editor.nativeSize) {
+                            editor.setChecked(row.size, $0)
+                        }
                     }
                 }
+                .clipShape(RoundedRectangle(cornerRadius: 7))
+                .card()
             }
-            HStack {
-                Text(editor.sizesSummary)
-                    .font(.system(size: 12))
-                    .foregroundStyle(Theme.textPrimary)
-                Spacer()
-                if !editor.resultingSizes.isEmpty {
-                    DisclosureLink("Show all", isExpanded: $showsAll)
+            if let hiddenOddLine = checklist.hiddenOddLine {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(hiddenOddLine)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Theme.warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button(SizeChecklist.showHiddenOddLabel) { editor.showsOddSizes = true }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Theme.accent)
                 }
             }
-            if showsAll && !editor.resultingSizes.isEmpty { allSizes }
-            extraSizes
             if let warning = editor.wideSizeWarning { Caption(warning, color: Theme.warning) }
         }
-        .onChange(of: editor.resultingSizes.isEmpty) { _, isEmpty in
-            if isEmpty { showsAll = false }
-        }
     }
+}
 
-    @ViewBuilder private var pickers: some View {
-        picker("Smallest", selection: $editor.smallest)
-        picker("Largest", selection: $editor.largest)
-    }
+private struct SizeChecklistRowView: View {
+    let row: SizeChecklistRow
+    let nativeSize: PixelSize?
+    let onToggle: (Bool) -> Void
 
-    private func picker(_ title: String, selection: Binding<PixelSize?>) -> some View {
-        Picker(title, selection: selection) {
-            if selection.wrappedValue == nil {
-                Text("None").tag(PixelSize?.none)
-            }
-            ForEach(editor.candidateSizes, id: \.self) { size in
-                Text(size.displayText(native: editor.nativeSize)).tag(PixelSize?.some(size))
-            }
-        }
-        .fixedSize()
-    }
-
-    private var allSizes: some View {
-        BoundedList(maxHeight: 130) {
-            VStack(alignment: .leading, spacing: 2) {
-                ForEach(editor.resultingSizes, id: \.self) { size in
-                    Text(size.displayText(native: editor.nativeSize))
-                        .font(.system(size: 11.5).monospacedDigit())
-                        .foregroundStyle(Theme.textSecondary)
+    var body: some View {
+        HStack(spacing: 8) {
+            Toggle(row.size.displayText(native: nativeSize), isOn: Binding(
+                get: { row.isChecked },
+                set: onToggle
+            ))
+            .toggleStyle(.checkbox)
+            .font(.system(size: 12).monospacedDigit())
+            .foregroundStyle(Theme.textPrimary)
+            .disabled(row.isLocked)
+            Spacer(minLength: 8)
+            if let tag = row.tagText {
+                HStack(spacing: 4) {
+                    if row.isLocked {
+                        Image(systemName: "lock.fill")
+                            .font(.system(size: 9.5))
+                    }
+                    Text(tag)
+                        .font(.system(size: 11))
+                        .multilineTextAlignment(.trailing)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                .foregroundStyle(tagColor)
             }
         }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var extraSizes: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            LabeledTextField(label: "Extra sizes", prompt: "2560x1080, 1600x1000", text: $editor.extraSizesText)
-            if let error = editor.extraSizesError { Caption(error, color: Theme.danger) }
+    private var tagColor: Color {
+        switch row.tag {
+        case .willBeRemoved: Theme.warning
+        case .ownedByMacOS: Theme.textTertiary
+        case .availableNow, .none: Theme.textSecondary
         }
     }
 }

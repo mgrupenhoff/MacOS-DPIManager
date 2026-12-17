@@ -251,21 +251,31 @@ final class AppModel {
 
     private func reconcileEditor(for display: Display) {
         let saved = config.profile(vendorID: display.vendorID, productID: display.productID)
+        let installed = installedPixels(for: display.modelID)
         guard let editor = editors[display.modelID] else {
-            editors[display.modelID] = ProfileEditor(saved: saved, display: display)
+            editors[display.modelID] = ProfileEditor(saved: saved, display: display, installedPixels: installed)
             return
         }
         if inFlightModelID == display.modelID {
-            editor.update(display: display)
+            editor.update(display: display, installedPixels: installed)
             return
         }
         let isOutdated = editor.saved != saved || editor.hasOutdatedStart(for: display)
         if isOutdated && !editor.isDirty {
-            editors[display.modelID] = ProfileEditor(saved: saved, display: display)
+            editors[display.modelID] = ProfileEditor(saved: saved, display: display, installedPixels: installed)
             return
         }
         if editor.saved != saved { editor.markSaved(saved) }
-        editor.update(display: display)
+        editor.update(display: display, installedPixels: installed)
+    }
+
+    /// The entry pixel sizes in `modelID`'s installed override file: empty when no file is installed,
+    /// nil when the file can't be read or parsed.
+    private func installedPixels(for modelID: DisplayModelID) -> Set<PixelSize>? {
+        let file = DisplayOverride.fileURL(for: modelID, root: environment.root)
+        guard FileManager.default.fileExists(atPath: file.path) else { return [] }
+        guard let data = try? Data(contentsOf: file) else { return nil }
+        return try? DisplayOverride.entryPixelSizes(inFile: data)
     }
 
     // MARK: Status, preview and actions
@@ -400,6 +410,7 @@ final class AppModel {
         inFlightModelID = editor.modelID
         defer {
             inFlightModelID = nil
+            editor.update(installedPixels: installedPixels(for: editor.modelID))
             refreshStatuses()
         }
         do {

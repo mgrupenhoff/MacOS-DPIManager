@@ -140,28 +140,37 @@ struct DisplayTextTests {
                 nativeSize: native, isBuiltin: false, isMain: main, currentMode: current, physicalWidthMM: 344)
     }
 
-    @Test func sizesSummary() {
-        let editor = ProfileEditor(saved: nil, display: Self.display(native: Self.size(1920, 1080)))
-        #expect(editor.sizesSummary == "5 sizes: 1280×720 … 1920×1080")
-        editor.smallest = Self.size(1920, 1080)
-        #expect(editor.sizesSummary == "1 size: 1920×1080")
+    @Test func checklistRowTagsAndHiddenOddLine() {
+        func row(_ tag: SizeChecklistRow.Tag, inUse: Bool = false) -> SizeChecklistRow {
+            SizeChecklistRow(size: Self.size(1600, 900), isChecked: true, isLocked: tag == .ownedByMacOS,
+                             isOdd: false, isInUse: inUse, tag: tag)
+        }
+        #expect(row(.none).tagText == nil)
+        #expect(row(.ownedByMacOS).tagText == "macOS offers this size itself")
+        #expect(row(.availableNow).tagText == "available now")
+        #expect(row(.willBeRemoved).tagText == "available now, will be removed")
+
+        #expect(row(.none, inUse: true).tagText == "in use")
+        #expect(row(.ownedByMacOS, inUse: true).tagText == "macOS offers this size itself · in use")
+        #expect(row(.availableNow, inUse: true).tagText == "available now · in use")
+        #expect(row(.willBeRemoved, inUse: true).tagText == "available now, will be removed · in use")
+
+        #expect(SizeChecklist(rows: [], hiddenRemovedOddCount: 0, hasOdd: false).hiddenOddLine == nil)
+        #expect(SizeChecklist(rows: [], hiddenRemovedOddCount: 1, hasOdd: true).hiddenOddLine
+                == "Installing removes 1 odd size available now.")
+        #expect(SizeChecklist(rows: [], hiddenRemovedOddCount: 34, hasOdd: true).hiddenOddLine
+                == "Installing removes 34 odd sizes available now.")
+        #expect(SizeChecklist.showHiddenOddLabel == "Show them")
+        #expect(SizeChecklist.sharpnessCaption
+                == "px/pt is native pixels per point: higher is sharper text and a bigger interface.")
     }
 
-    @Test func sizesSummaryWithoutSizes() {
-        #expect(ProfileEditor(saved: nil, display: Self.display(native: nil)).sizesSummary == "No sizes")
-    }
-
-    @Test func sizesSummaryUsesSmallestAndLargestWithExtraSizes() {
-        let editor = ProfileEditor(saved: nil, display: Self.display(native: Self.size(1920, 1080)))
-        editor.extraSizesText = "2560x1080, 1600x1000"
-        #expect(editor.sizesSummary == "7 sizes: 1280×720 … 2560×1080")
-        editor.extraSizesText = "1600x1000"
-        #expect(editor.sizesSummary == "6 sizes: 1280×720 … 1920×1080")
-
-        let extraOnly = DisplayProfile(vendorID: 0x472, productID: 0xEAA,
-                                       sizes: .init(extra: [Self.size(1600, 1000), Self.size(1600, 900)]))
-        let extraEditor = ProfileEditor(saved: extraOnly, display: Self.display(native: nil))
-        #expect(extraEditor.sizesSummary == "2 sizes: 1600×900 … 1600×1000")
+    @Test func checklistAdvancedWording() {
+        #expect(ProfileEditor.showOddSizesLabel == "Show odd sizes")
+        #expect(ProfileEditor.showOddSizesCaption == "Less uniform: thin lines can look slightly uneven.")
+        #expect(ProfileEditor.customSizesLabel == "Custom sizes")
+        #expect(ProfileEditor.customSizesPrompt == "2560x1080, 1600x1000")
+        #expect(ProfileEditor.customSizesCaption == "Sizes of any shape. Each one adds a checked row.")
     }
 
     @Test func modeLineWithoutNow() {
@@ -190,7 +199,7 @@ struct DisplayTextTests {
         setup.refresh()
         let display = setup.displays[0]
         #expect(setup.tags(for: display) == "main display")
-        setup.editor(for: display)?.smallest = Self.size(1920, 1080)
+        setup.editor(for: display)?.setChecked(Self.size(1200, 675), true)
         #expect(setup.tags(for: display) == "edited · main display")
         let other = Self.display(native: Self.size(1920, 1080))
         #expect(setup.tags(for: other) == "edited")

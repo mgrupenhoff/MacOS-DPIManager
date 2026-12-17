@@ -18,11 +18,16 @@ final class ProfileEditor {
     let modelID: DisplayModelID
     private(set) var saved: DisplayProfile?
     private(set) var draft: DisplayProfile
+    /// The installed override's entry pixel sizes; empty when no file is installed, nil when unreadable.
+    private(set) var installedPixels: Set<PixelSize>?
+    /// View state for revealing odd candidate rows in the checklist; not saved.
+    var showsOddSizes = false
     private var display: Display
     /// What an unsaved model's draft starts as, and what it is compared with. Fixed at
     /// init: a refresh that detects the native size later replaces a clean editor instead.
     private let unsavedBase: DisplayProfile
-    private var extraText: String
+    /// What the user typed in Custom sizes; nil when showing sizes derived from the draft.
+    private var typedCustomSizesText: String?
     /// What the user typed in the native size field and hasn't committed yet.
     private var pendingNativeText: String?
     /// The size the user chose as the default, so edits that remove it can drop it.
@@ -30,13 +35,13 @@ final class ProfileEditor {
 
     /// Without a saved profile and without a default profile (unknown native size),
     /// the draft holds only the IDs and name until a native size is entered.
-    init(saved: DisplayProfile?, display: Display) {
+    init(saved: DisplayProfile?, display: Display, installedPixels: Set<PixelSize>? = []) {
         modelID = display.modelID
         self.saved = saved
+        self.installedPixels = installedPixels
         self.display = display
         unsavedBase = Self.unsavedBase(for: display)
         draft = saved ?? unsavedBase
-        extraText = Self.extraText(of: saved ?? unsavedBase)
         pickedDefaultSize = saved == nil ? draft.targetDefaultPPMM.flatMap(closestSize(toPPMM:)) : nil
     }
 
@@ -51,9 +56,15 @@ final class ProfileEditor {
         saved == nil && unsavedBase != Self.unsavedBase(for: display)
     }
 
-    /// Refreshes what's known about the display, leaving the draft and the user's picks alone.
-    func update(display: Display) {
+    /// Refreshes what's known about the display and installed override, leaving the draft and the user's picks alone.
+    func update(display: Display, installedPixels: Set<PixelSize>?) {
         self.display = display
+        self.installedPixels = installedPixels
+    }
+
+    /// Refreshes the installed override's entry pixel sizes, leaving the draft alone.
+    func update(installedPixels: Set<PixelSize>?) {
+        self.installedPixels = installedPixels
     }
 
     /// False for raw profiles and ones using `sizes.aspectRatio.of`, which only config.json can change.
@@ -66,7 +77,7 @@ final class ProfileEditor {
     }
 
     var isDirty: Bool {
-        hasDraftEdits || pendingNativeText != nil || extraSizesError != nil
+        hasDraftEdits || pendingNativeText != nil || customSizesError != nil
     }
 
     /// Whether saving would change config.json: no saved profile yet, or the draft differs from it.
@@ -76,7 +87,7 @@ final class ProfileEditor {
 
     func discard() {
         draft = saved ?? unsavedBase
-        extraText = Self.extraText(of: draft)
+        typedCustomSizesText = nil
         pendingNativeText = nil
         pickedDefaultSize = saved == nil ? draft.targetDefaultPPMM.flatMap(closestSize(toPPMM:)) : nil
     }
@@ -89,12 +100,12 @@ final class ProfileEditor {
 
     /// Why Install is disabled, nil when the draft can be installed.
     var blockingReason: String? {
-        if let extraSizesError { return extraSizesError }
+        if let customSizesError { return customSizesError }
         if let pending = pendingNativeText {
             return PixelSize(pending) == nil ? "Enter the native size as WIDTHxHEIGHT."
                                              : "Press Return to use the native size you typed."
         }
-        if needsNativeSize { return "Enter the native size under Advanced." }
+        if blocksOnNativeSize { return "Enter the native size under Advanced." }
         do {
             _ = try draft.fileContents()
             return nil
@@ -120,96 +131,53 @@ final class ProfileEditor {
         (try? draft.resolvedSizes()) ?? []
     }
 
-    /// The exact-ratio sizes from half the native width up to what the 2x backing
-    /// store allows, filtered to even sizes when `evenOnly` is set, else aligned to
-    /// the current range's stride phase (or the top when there is no active range) so
-    /// every pick resolves to itself and keeps the largest size. Matching-ratio
-    /// endpoints from the draft or saved profile that pass the same filter are included too.
-    var candidateSizes: [PixelSize] {
-        guard let source = ratioSource else { return [] }
-        let ratio = source.reducedRatio
-        let top = min(source.width, DisplayProfile.maxBackingWidth / 2)
-        let include: (PixelSize) -> Bool
-        if draft.sizes?.aspectRatio?.evenOnly == true {
-            let native = nativeSize ?? source
-            include = { $0.scalesEvenly(on: native) }
-        } else {
-            let step = max(draft.sizes?.aspectRatio?.step ?? 1, 1)
-            let anchor = (try? draft.rangeSizes())?.first.map { $0.width / ratio.width } ?? (top / ratio.width)
-            include = { ($0.width / ratio.width) % step == anchor % step }
+    /// Candidate sharp sizes for this display, or empty rows while the native size is unknown.
+    var checklist: SizeChecklist {
+        guard let native = nativeSize else {
+            return SizeChecklist(rows: [], hiddenRemovedOddCount: 0, hasOdd: false)
         }
-        let grid = PixelSize.aspectRatioSizes(of: source, minWidth: source.width / 2, maxWidth: top)
-            .filter(include)
-        let endpoints = [draft, saved]
-            .compactMap { try? $0?.rangeSizes() }
-            .flatMap { [$0.first, $0.last].compactMap { $0 } }
-            .filter { $0.reducedRatio == ratio && include($0) }
-        return Set(grid + endpoints).sorted { ($0.width, $0.height) < ($1.width, $1.height) }
+        return SizeChecklist.make(
+            native: native,
+            checked: Set(resultingSizes),
+            modes: display.modes,
+            current: display.currentMode,
+            installedPixels: installedPixels,
+            showOdd: showsOddSizes
+        )
     }
 
-    /// True when the range includes odd sizes (`evenOnly` off; new profiles start with it on).
-    /// Unchecking sets `evenOnly`, snaps the endpoints to even candidates, and writes a detected
-    /// native size to the draft if missing so CLI and window agree.
-    var includeOddSizes: Bool {
-        get { draft.sizes?.aspectRatio?.evenOnly != true }
-        set {
-            guard isEditable, draft.sizes?.aspectRatio != nil else { return }
-            let wantEvenOnly = !newValue
-            guard (draft.sizes?.aspectRatio?.evenOnly == true) != wantEvenOnly else { return }
-            if wantEvenOnly {
-                enableEvenOnly()
-            } else {
-                editSizes { $0.aspectRatio?.evenOnly = nil }
-            }
-        }
+    /// Checks or unchecks one row, converting a range draft to a sorted list on the first change.
+    /// No-op when the profile isn't editable or the row is locked.
+    func setChecked(_ size: PixelSize, _ isChecked: Bool) {
+        guard isEditable else { return }
+        let locked = lockedSizes
+        guard !locked.contains(size) else { return }
+        var sizes = Set(resultingSizes).union(locked)
+        let changed = isChecked ? sizes.insert(size).inserted : sizes.remove(size) != nil
+        guard changed else { return }
+        if customSizesError == nil { typedCustomSizesText = nil }
+        setList(sizes)
     }
 
-    /// Hidden when the pickers are hidden or the draft has no range to filter.
-    var showsIncludeOddSizes: Bool {
-        !candidateSizes.isEmpty && draft.sizes?.aspectRatio != nil
-    }
-
-    /// The first size of the range. Setting it writes `minWidth`, and moves the largest if it would be smaller.
-    var smallest: PixelSize? {
-        get { (try? draft.rangeSizes())?.first }
-        set {
-            guard let width = newValue?.width else { return }
-            editRange(seed: width) { range in
-                range.minWidth = width
-                if let currentMax = range.maxWidth ?? ratioSource?.width, width > currentMax {
-                    range.maxWidth = width
-                }
-            }
-        }
-    }
-
-    /// The last size of the range. Setting it writes `maxWidth`, and moves the smallest if it would be larger.
-    var largest: PixelSize? {
-        get { (try? draft.rangeSizes())?.last }
-        set {
-            guard let width = newValue?.width else { return }
-            editRange(seed: width) { range in
-                range.maxWidth = width
-                range.minWidth = min(range.minWidth, width)
-            }
-        }
-    }
-
-    /// The extra sizes as typed. They're written to the draft only while every entry is a size.
-    var extraSizesText: String {
-        get { extraText }
+    /// Draft sizes outside the native grid (and not locked), or what the user typed in the field.
+    /// Valid edits convert the draft to a sorted list of checked grid sizes, locked sizes and the typed sizes.
+    var customSizesText: String {
+        get { typedCustomSizesText ?? derivedCustomSizesText }
         set {
             guard isEditable else { return }
-            extraText = newValue
-            let parsed = parsedExtras
+            typedCustomSizesText = newValue
+            let parsed = Self.parseSizes(newValue)
             guard parsed.invalid.isEmpty else { return }
-            let extra = parsed.sizes.isEmpty ? nil : parsed.sizes
-            if extra != draft.sizes?.extra { editSizes { $0.extra = extra } }
+            let locked = lockedSizes
+            let current = Set(resultingSizes).union(locked)
+            let updated = Set(resultingSizes).intersection(gridSizes).union(locked).union(parsed.sizes)
+            if updated != current { setList(updated) }
         }
     }
 
-    var extraSizesError: String? {
-        let invalid = parsedExtras.invalid
+    var customSizesError: String? {
+        guard let text = typedCustomSizesText else { return nil }
+        let invalid = Self.parseSizes(text).invalid
         return invalid.isEmpty ? nil : "Not a size: \(invalid.joined(separator: ", "))"
     }
 
@@ -228,63 +196,36 @@ final class ProfileEditor {
         draft.sizes?.aspectRatio?.of ?? nativeSize
     }
 
-    private var parsedExtras: (sizes: [PixelSize], invalid: [String]) {
+    private var gridSizes: Set<PixelSize> {
+        nativeSize.map(SizeChecklist.grid(for:)) ?? []
+    }
+
+    private var lockedSizes: Set<PixelSize> {
+        Set(checklist.rows.filter(\.isLocked).map(\.size))
+    }
+
+    private var derivedCustomSizesText: String {
+        let excluded = gridSizes.union(lockedSizes)
+        return resultingSizes
+            .filter { !excluded.contains($0) }
+            .map(\.displayText)
+            .joined(separator: ", ")
+    }
+
+    private static func parseSizes(_ text: String) -> (sizes: [PixelSize], invalid: [String]) {
         var result: (sizes: [PixelSize], invalid: [String]) = ([], [])
-        for entry in extraText.split(whereSeparator: { $0 == "," || $0.isWhitespace }).map(String.init) {
+        for entry in text.split(whereSeparator: { $0 == "," || $0.isWhitespace }).map(String.init) {
             if let size = PixelSize(entry) { result.sizes.append(size) } else { result.invalid.append(entry) }
         }
         return result
     }
 
-    private static func extraText(of profile: DisplayProfile) -> String {
-        profile.sizes?.extra?.map(\.displayText).joined(separator: ", ") ?? ""
-    }
-
-    /// A range that doesn't exist yet (or currently yields no sizes) starts at `seed` on both ends.
-    private func editRange(seed: UInt32, _ change: (inout DisplayProfile.AspectRatioRange) -> Void) {
-        guard isEditable else { return }
-        var range = draft.sizes?.aspectRatio ?? .init(minWidth: seed, maxWidth: seed)
-        if (try? draft.rangeSizes())?.isEmpty != false {
-            range.minWidth = seed
-            range.maxWidth = seed
-            if range.step == 0 { range.step = 1 }
-        } else {
-            change(&range)
+    private func setList(_ sizes: Set<PixelSize>) {
+        let sorted = sizes.sorted { ($0.width, $0.height) < ($1.width, $1.height) }
+        editSizes {
+            $0.aspectRatio = nil
+            $0.extra = sorted.isEmpty ? nil : sorted
         }
-        editSizes { $0.aspectRatio = range }
-    }
-
-    private func enableEvenOnly() {
-        if draft.nativeSize == nil, let detected = display.nativeSize {
-            draft.nativeSize = detected
-        }
-        let oldSmallest = smallest
-        let oldLargest = largest
-        draft.sizes?.aspectRatio?.evenOnly = true
-        if let oldSmallest, let oldLargest,
-           let snapped = Self.snappedEvenBounds(oldSmallest: oldSmallest, oldLargest: oldLargest,
-                                                candidates: candidateSizes) {
-            draft.sizes?.aspectRatio?.minWidth = snapped.min.width
-            if draft.sizes?.aspectRatio?.maxWidth != nil || snapped.max != oldLargest {
-                draft.sizes?.aspectRatio?.maxWidth = snapped.max.width
-            }
-        }
-        dropRemovedDefaultSize()
-    }
-
-    /// Smallest candidate ≥ `oldSmallest` and largest ≤ `oldLargest`; if none fall in between,
-    /// the candidate nearest `oldSmallest` for both ends.
-    private static func snappedEvenBounds(oldSmallest: PixelSize, oldLargest: PixelSize,
-                                          candidates: [PixelSize]) -> (min: PixelSize, max: PixelSize)? {
-        if let smallest = candidates.first(where: { $0.width >= oldSmallest.width }),
-           let largest = candidates.last(where: { $0.width <= oldLargest.width }),
-           smallest.width <= largest.width {
-            return (smallest, largest)
-        }
-        guard let nearest = candidates.min(by: {
-            abs(Int($0.width) - Int(oldSmallest.width)) < abs(Int($1.width) - Int(oldSmallest.width))
-        }) else { return nil }
-        return (nearest, nearest)
     }
 
     private func editSizes(_ change: (inout DisplayProfile.Sizes) -> Void) {
@@ -374,9 +315,14 @@ final class ProfileEditor {
 
     private static let knownVariants = Set(variantOptions.map(\.variant))
 
-    /// True when the draft generates sizes from a native size that nobody knows.
+    /// True when the editor has no native size to build the checklist from.
     var needsNativeSize: Bool {
-        isEditable && ratioSource == nil && (draft.sizes == nil || draft.sizes?.aspectRatio != nil)
+        isEditable && ratioSource == nil
+    }
+
+    /// True when the draft itself can't generate an override without a native size.
+    private var blocksOnNativeSize: Bool {
+        needsNativeSize && (draft.sizes == nil || draft.sizes?.aspectRatio != nil)
     }
 
     /// What the native size field shows: what was typed until `commitNativeSize`, else the
@@ -423,6 +369,7 @@ final class ProfileEditor {
             draft.targetDefaultPPMM = seed.targetDefaultPPMM
             pickedDefaultSize = seed.targetDefaultPPMM.flatMap(closestSize(toPPMM:))
         }
+        if customSizesError == nil { typedCustomSizesText = nil }
         dropRemovedDefaultSize()
     }
 

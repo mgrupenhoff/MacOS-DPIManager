@@ -86,16 +86,6 @@ struct OverridePreview: Equatable {
         let size: PixelSize
         let variant: DisplayOverride.Variant
 
-        /// The pixel size and flag words of a `scale-resolutions` entry.
-        static func decode(_ data: Data) throws -> (pixels: PixelSize, flags: [UInt32]) {
-            let words = DisplayOverride.bigEndianWords(data)
-            guard words.count >= 2, data.count == words.count * 4 else {
-                throw CocoaError(.propertyListReadCorrupt, userInfo: [NSLocalizedDescriptionKey:
-                    "the installed file has a malformed scale-resolutions entry."])
-            }
-            return (PixelSize(width: words[0], height: words[1]), Array(words.dropFirst(2)))
-        }
-
         /// An installed entry belongs to the draft size it equals at one of the draft's scales.
         /// Otherwise it is 1x when it is also the half of another entry (a 2x entry's size), else
         /// 2x when its sides are even, else 1x. So 1x entries never become smaller sizes.
@@ -119,9 +109,8 @@ struct OverridePreview: Equatable {
     private static func generatedChange(_ wanted: DisplayOverride, installed: Data,
                                         nativeSize: PixelSize?) throws -> Change {
         let installedPlist = try OverrideStatus.parse(installed)
-        let installedRaw = installedPlist["scale-resolutions"] as? [Data] ?? []
-        let installedDecoded = try installedRaw.map { (data: $0, entry: try SizedEntry.decode($0)) }
-        let installedData = Set(installedRaw)
+        let installedDecoded = try DisplayOverride.decodeScaleResolutions(in: installedPlist)
+        let installedData = Set(installedDecoded.map(\.data))
         let wantedPairs = wanted.sizes.flatMap { size in
             wanted.variants.map { variant in
                 (entry: SizedEntry(size: size, variant: variant),
@@ -240,5 +229,38 @@ struct OverridePreview: Equatable {
         case .changeOther(let settings): "change \(settings.counted("other setting"))"
         case .turnOnHiDPI: "turn on HiDPI support"
         }
+    }
+}
+
+extension DisplayOverride {
+    /// The pixel sizes of the `scale-resolutions` entries in an installed override file. macOS builds
+    /// a mode on each entry's pixels (a HiDPI one at half the size when it can), so a mode whose
+    /// backing pixels are in this set comes from the file. Empty when the file has no
+    /// `scale-resolutions` key; throws when the file or any entry is malformed.
+    static func entryPixelSizes(inFile data: Data) throws -> Set<PixelSize> {
+        let plist = try OverrideStatus.parse(data)
+        return Set(try decodeScaleResolutions(in: plist).map(\.entry.pixels))
+    }
+
+    /// Every `scale-resolutions` entry in `plist` with its decoded pixel size and flag words.
+    fileprivate static func decodeScaleResolutions(
+        in plist: [String: Any]
+    ) throws -> [(data: Data, entry: (pixels: PixelSize, flags: [UInt32]))] {
+        guard let rawValue = plist["scale-resolutions"] else { return [] }
+        guard let raw = rawValue as? [Data] else {
+            throw CocoaError(.propertyListReadCorrupt, userInfo: [NSLocalizedDescriptionKey:
+                "the installed file has a malformed scale-resolutions entry."])
+        }
+        return try raw.map { (data: $0, entry: try decodeScaleResolution($0)) }
+    }
+
+    /// The pixel size and flag words of a `scale-resolutions` entry.
+    fileprivate static func decodeScaleResolution(_ data: Data) throws -> (pixels: PixelSize, flags: [UInt32]) {
+        let words = bigEndianWords(data)
+        guard words.count >= 2, data.count == words.count * 4 else {
+            throw CocoaError(.propertyListReadCorrupt, userInfo: [NSLocalizedDescriptionKey:
+                "the installed file has a malformed scale-resolutions entry."])
+        }
+        return (PixelSize(width: words[0], height: words[1]), Array(words.dropFirst(2)))
     }
 }

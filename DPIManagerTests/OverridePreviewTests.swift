@@ -326,4 +326,52 @@ struct OverridePreviewTests {
                 .map { $0.displayText(native: Self.acerNative) }),
         ])
     }
+
+    @Test func entryPixelSizesOfInstalledFile() throws {
+        let oneX = DisplayOverride.Variant(scale: 1, flags: [])
+        let twoX = DisplayOverride.Variant(scale: 2, flags: [])
+        let flagged = DisplayOverride.Variant(scale: 2, flags: [0x9, 0x200000])
+        let plist: [String: Any] = [
+            "DisplayVendorID": 0x472,
+            "DisplayProductID": 0xEAA,
+            "scale-resolutions": [
+                DisplayOverride.scaleResolutionEntry(size: Self.size(1280, 720), variant: twoX),
+                DisplayOverride.scaleResolutionEntry(size: Self.size(1280, 720), variant: oneX),
+                DisplayOverride.scaleResolutionEntry(size: Self.size(1920, 1080), variant: flagged),
+                DisplayOverride.scaleResolutionEntry(size: Self.size(1279, 719), variant: oneX),
+            ],
+        ]
+        let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+        #expect(try DisplayOverride.entryPixelSizes(inFile: data) == [
+            Self.size(2560, 1440), Self.size(1280, 720), Self.size(3840, 2160), Self.size(1279, 719),
+        ])
+    }
+
+    @Test func entryPixelSizesOfFileWithoutScaleResolutions() throws {
+        let plist: [String: Any] = [
+            "DisplayVendorID": 0x10AC,
+            "DisplayProductID": 0xA132,
+        ]
+        let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+        #expect(try DisplayOverride.entryPixelSizes(inFile: data) == [])
+    }
+
+    @Test func entryPixelSizesOfMalformedEntry() throws {
+        let badEntry: [String: Any] = ["scale-resolutions": [Data([0, 0, 0, 1, 0, 0])]]
+        let badEntryData = try PropertyListSerialization.data(fromPropertyList: badEntry, format: .xml, options: 0)
+        #expect(throws: (any Error).self) {
+            try DisplayOverride.entryPixelSizes(inFile: badEntryData)
+        }
+        #expect(throws: (any Error).self) {
+            try DisplayOverride.entryPixelSizes(inFile: Data("<plist".utf8))
+        }
+        #expect(throws: (any Error).self) {
+            try DisplayOverride.entryPixelSizes(inFile: Data("<plist version=\"1.0\"><array/></plist>".utf8))
+        }
+        let wrongType: [String: Any] = ["scale-resolutions": "not-an-array"]
+        let wrongTypeData = try PropertyListSerialization.data(fromPropertyList: wrongType, format: .xml, options: 0)
+        #expect(throws: (any Error).self) {
+            try DisplayOverride.entryPixelSizes(inFile: wrongTypeData)
+        }
+    }
 }

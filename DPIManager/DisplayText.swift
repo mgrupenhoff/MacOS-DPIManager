@@ -130,16 +130,37 @@ extension ProfileEditor.DefaultSize {
     }
 }
 
+extension SizeChecklistRow {
+    /// The row's secondary status text: the tag, "in use", or both separated by " · "; nil for neither.
+    var tagText: String? {
+        let base: String? = switch tag {
+        case .none: nil
+        case .ownedByMacOS: "macOS offers this size itself"
+        case .availableNow: "available now"
+        case .willBeRemoved: "available now, will be removed"
+        }
+        let parts = [base, isInUse ? "in use" : nil].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+}
+
+extension SizeChecklist {
+    static let sharpnessCaption = "px/pt is native pixels per point: higher is sharper text and a bigger interface."
+    static let showHiddenOddLabel = "Show them"
+
+    /// "Installing removes 34 odd sizes available now.", or nil when none are hidden.
+    var hiddenOddLine: String? {
+        guard hiddenRemovedOddCount > 0 else { return nil }
+        return "Installing removes \(hiddenRemovedOddCount.counted("odd size")) available now."
+    }
+}
+
 extension ProfileEditor {
     static let sectionHeading = "Add sharp sizes"
     static let sectionSubtitle = "Install an override to offer sizes that aren't in the list above."
-
-    /// "5 sizes: 1280×720 … 1920×1080".
-    var sizesSummary: String {
-        let sizes = resultingSizes
-        let byDimension: (PixelSize, PixelSize) -> Bool = { ($0.width, $0.height) < ($1.width, $1.height) }
-        guard let smallest = sizes.min(by: byDimension), let largest = sizes.max(by: byDimension) else { return "No sizes" }
-        if sizes.count == 1 { return "1 size: \(smallest.displayText)" }
-        return "\(sizes.count.counted("size")): \(smallest.displayText) … \(largest.displayText)"
-    }
+    static let showOddSizesLabel = "Show odd sizes"
+    static let showOddSizesCaption = "Less uniform: thin lines can look slightly uneven."
+    static let customSizesLabel = "Custom sizes"
+    static let customSizesPrompt = "2560x1080, 1600x1000"
+    static let customSizesCaption = "Sizes of any shape. Each one adds a checked row."
 }

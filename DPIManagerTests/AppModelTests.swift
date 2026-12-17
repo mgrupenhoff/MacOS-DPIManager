@@ -350,7 +350,7 @@ struct AppModelTests {
 
         try setup.installFixture("dell.plist", for: Self.acer)
         let editor = try setup.editor(Self.acer)
-        editor.smallest = Self.size(1440, 810)
+        editor.setChecked(Self.size(1200, 675), true)
         await setup.model.install(editor)
 
         #expect(setup.model.savedStatus(for: Self.acer) == .differs)
@@ -374,7 +374,7 @@ struct AppModelTests {
         let undetected = Self.display(id: 6, name: "Mystery", vendor: 7, product: 8, native: nil)
         let setup = try Setup(displays: [undetected], config: nil)
         let editor = try setup.editor(undetected)
-        editor.extraSizesText = "1280x720"
+        editor.customSizesText = "1280x720"
         let draft = editor.draft
 
         setup.displays = [Self.display(id: 6, name: "Mystery", vendor: 7, product: 8)]
@@ -470,7 +470,7 @@ struct AppModelTests {
     @Test func aCanceledInstallLeavesConfigJSONByteIdentical() async throws {
         let setup = try Setup(runner: .cancel)
         let editor = try setup.editor(Self.acer)
-        editor.smallest = Self.size(1440, 810)
+        editor.setChecked(Self.size(1200, 675), true)
         let draftBeforeInstall = editor.draft
         let before = try #require(setup.configData)
 
@@ -499,7 +499,7 @@ struct AppModelTests {
     @Test func aProfileAddedOnDiskAfterLoadingSurvivesAnInstall() async throws {
         let setup = try Setup()
         let editor = try setup.editor(Self.acer)
-        editor.smallest = Self.size(1440, 810)
+        editor.setChecked(Self.size(1200, 675), true)
 
         var config = try setup.loadConfig()
         let added = DisplayProfile(name: "Added", vendorID: 0x1234, productID: 0x5678, nativeSize: Self.size(1920, 1080),
@@ -539,7 +539,7 @@ struct AppModelTests {
     @Test func savingAProfileWritesItWithoutRunningAPlan() throws {
         let setup = try Setup(displays: [Self.acer], config: nil)
         let editor = try setup.editor(Self.acer)
-        editor.smallest = Self.size(1440, 810)
+        editor.setChecked(Self.size(1200, 675), true)
         try setup.overrides.install(editor.draft.fileContents(), for: Self.acer)
         #expect(setup.model.primaryAction(for: editor) == .saveProfile)
 
@@ -741,7 +741,7 @@ struct AppModelTests {
     @Test func refreshKeepsADirtyDraft() throws {
         let setup = try Setup()
         let editor = try setup.editor(Self.acer)
-        editor.smallest = Self.size(1440, 810)
+        editor.setChecked(Self.size(1200, 675), true)
         let draft = editor.draft
 
         setup.displays.append(Self.other)
@@ -758,7 +758,7 @@ struct AppModelTests {
         let setup = try Setup()
         let clean = try setup.editor(Self.dell)
         let dirty = try setup.editor(Self.acer)
-        dirty.smallest = Self.size(1440, 810)
+        dirty.setChecked(Self.size(1200, 675), true)
         let draft = dirty.draft
 
         try setup.writeConfig(#"{"version": 1, "displays": []}"#)
@@ -800,7 +800,7 @@ struct AppModelTests {
     @Test func fixingTheConfigClearsTheErrorAndKeepsDrafts() throws {
         let setup = try Setup()
         let editor = try setup.editor(Self.acer)
-        editor.smallest = Self.size(1440, 810)
+        editor.setChecked(Self.size(1200, 675), true)
         let draft = editor.draft
 
         try setup.writeConfig("{ not json")
@@ -889,6 +889,33 @@ struct AppModelTests {
         setup.model.refresh()
         #expect(setup.model.preview(for: try setup.editor(Self.acer)) == nil)
         #expect(setup.model.preview(for: try setup.editor(Self.dell)) == nil)
+    }
+
+    @Test func editorsReceiveInstalledEntryPixelsFromTheOverridesRoot() throws {
+        let setup = try Setup(displays: [Self.acer], config: nil)
+        #expect(try setup.editor(Self.acer).installedPixels == [])
+
+        let installed = DisplayProfile(vendorID: Self.acer.vendorID, productID: Self.acer.productID,
+                                       sizes: .init(extra: [Self.size(1600, 900)]))
+        try setup.overrides.install(installed.fileContents(), for: Self.acer)
+        setup.model.refresh()
+        #expect(try setup.editor(Self.acer).installedPixels == [Self.size(3200, 1800)])
+
+        try setup.overrides.install(Data("not a plist".utf8), for: Self.acer)
+        setup.model.refresh()
+        #expect(try setup.editor(Self.acer).installedPixels == nil)
+    }
+
+    @Test func installAndRemoveRefreshInstalledEntryPixels() async throws {
+        let setup = try Setup(displays: [Self.acer], config: nil)
+        let editor = try setup.editor(Self.acer)
+        #expect(editor.installedPixels == [])
+
+        await setup.model.install(editor)
+        #expect(editor.installedPixels == Set(try editor.draft.resolvedSizes().map { PixelSize(width: $0.width * 2, height: $0.height * 2) }))
+
+        await setup.model.remove(editor)
+        #expect(editor.installedPixels == [])
     }
 
     // MARK: Sharp sizes and switching
