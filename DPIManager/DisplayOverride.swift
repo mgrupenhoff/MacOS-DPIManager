@@ -29,7 +29,28 @@ struct PixelSize: Hashable {
         return PixelSize(width: width / divisor, height: height / divisor)
     }
 
-    private static func gcd(_ a: UInt32, _ b: UInt32) -> UInt32 {
+    /// Half of each side, or nil when either side is odd.
+    var halved: PixelSize? {
+        width.isMultiple(of: 2) && height.isMultiple(of: 2) ? PixelSize(width: width / 2, height: height / 2) : nil
+    }
+
+    /// The limiting axis against `native` (the side with fewer native pixels per point),
+    /// or nil when either size has a zero side.
+    func limitingAxis(against native: PixelSize) -> (looksLike: UInt64, native: UInt64)? {
+        guard width > 0, height > 0, native.width > 0, native.height > 0 else { return nil }
+        return UInt64(native.width) * UInt64(height) <= UInt64(native.height) * UInt64(width)
+            ? (UInt64(width), UInt64(native.width))
+            : (UInt64(height), UInt64(native.height))
+    }
+
+    /// True when the 2× downscale ratio `2L/N` on the limiting axis reduces to a fraction
+    /// with denominator at most 4.
+    func scalesEvenly(on native: PixelSize) -> Bool {
+        guard let axis = limitingAxis(against: native) else { return false }
+        return axis.native / Self.gcd(2 * axis.looksLike, axis.native) <= 4
+    }
+
+    static func gcd<T: BinaryInteger>(_ a: T, _ b: T) -> T {
         b == 0 ? a : gcd(b, a % b)
     }
 }
@@ -47,6 +68,9 @@ extension PixelSize: LosslessStringConvertible, Codable {
     }
 
     var description: String { "\(width)x\(height)" }
+
+    /// The form shown in the UI: `1920×1080`.
+    var displayText: String { "\(width)×\(height)" }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
@@ -90,6 +114,11 @@ struct DisplayOverride {
             .appendingPathComponent("DisplayProductID-\(String(productID, radix: 16))")
     }
 
+    /// `fileURL(vendorID:productID:root:)` for a display or profile.
+    static func fileURL(for model: some DisplayModelIdentified, root: URL = overridesRoot) -> URL {
+        fileURL(vendorID: model.vendorID, productID: model.productID, root: root)
+    }
+
     let vendorID: UInt32
     let productID: UInt32
     let sizes: [PixelSize]
@@ -99,12 +128,15 @@ struct DisplayOverride {
     var nativeSize: PixelSize?
     var targetDefaultPPMM: Double?
 
+    /// One `scale-resolutions` entry: big-endian UInt32 width, height, then flags.
+    static func scaleResolutionEntry(size: PixelSize, variant: Variant) -> Data {
+        bigEndianData([size.width * variant.scale, size.height * variant.scale] + variant.flags)
+    }
+
     /// `scale-resolutions` entries: big-endian UInt32 width, height, then flags.
     var scaleResolutions: [Data] {
         sizes.flatMap { size in
-            variants.map { variant in
-                Self.bigEndianData([size.width * variant.scale, size.height * variant.scale] + variant.flags)
-            }
+            variants.map { Self.scaleResolutionEntry(size: size, variant: $0) }
         }
     }
 
@@ -125,6 +157,13 @@ struct DisplayOverride {
 
     func xmlData() throws -> Data {
         try PropertyListSerialization.data(fromPropertyList: propertyList, format: .xml, options: 0)
+    }
+
+    /// The inverse of `bigEndianData`: every whole 4-byte word, ignoring a trailing remainder.
+    static func bigEndianWords(_ data: Data) -> [UInt32] {
+        stride(from: data.startIndex, through: data.endIndex - 4, by: 4).map { offset in
+            data[offset ..< offset + 4].reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
+        }
     }
 
     private static func bigEndianData(_ values: [UInt32]) -> Data {

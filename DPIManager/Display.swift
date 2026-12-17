@@ -11,10 +11,12 @@ struct DisplayMode: Hashable, CustomStringConvertible {
     var isHiDPI: Bool { pixelSize.width == 2 * pointSize.width }
 
     /// `1600x900 HiDPI 60 Hz`, `1920x1080 60 Hz`, or just `1920x1080` without a refresh rate.
-    var description: String {
-        [pointSize.description, isHiDPI ? "HiDPI" : nil, refreshRate > 0 ? "\(Int(refreshRate.rounded())) Hz" : nil]
-            .compactMap { $0 }
-            .joined(separator: " ")
+    var description: String { text(size: pointSize.description, rateSeparator: " ") }
+
+    /// The size with "HiDPI" when it is, then the rounded refresh rate unless the mode reports none.
+    func text(size: String, rateSeparator: String) -> String {
+        let sized = isHiDPI ? "\(size) HiDPI" : size
+        return refreshRate > 0 ? "\(sized)\(rateSeparator)\(Int(refreshRate.rounded())) Hz" : sized
     }
 }
 
@@ -23,7 +25,6 @@ struct Display: Identifiable, Hashable, DisplayModelIdentified {
     let vendorID: UInt32
     let productID: UInt32
     let name: String
-    var isAppleSilicon: Bool
     let nativeSize: PixelSize?
     let isBuiltin: Bool
     /// The display that has the menu bar's origin (CGDisplayIsMain).
@@ -31,10 +32,6 @@ struct Display: Identifiable, Hashable, DisplayModelIdentified {
     let currentMode: DisplayMode?
     /// The panel's physical width as reported by the display (CGDisplayScreenSize).
     let physicalWidthMM: Double?
-
-    var description: String {
-        "\(name) (\(modelIDDescription))"
-    }
 }
 
 /// A display model as CoreGraphics and override files identify it.
@@ -52,4 +49,6 @@ struct DisplayModelID: DisplayModelIdentified, Hashable {
 extension DisplayModelIdentified {
     /// The IDs as people read them: `0x472:0xeaa`.
     var modelIDDescription: String { "\(HexValue(vendorID)):\(HexValue(productID))" }
+
+    var modelID: DisplayModelID { DisplayModelID(vendorID: vendorID, productID: productID) }
 }

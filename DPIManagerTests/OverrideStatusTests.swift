@@ -82,9 +82,9 @@ struct OverrideStatusTests {
         try root.install(Data("<plist".utf8), for: profile)
 
         let status = try OverrideStatus.check(profile, root: root.url)
-        #expect(status.state == .different)
+        #expect(status.state == .unreadable)
         #expect(status.changes.count == 1)
-        #expect(status.changes.first?.hasPrefix("installed file doesn't parse") == true)
+        #expect(status.changes.first?.hasPrefix("The installed file doesn't parse (") == true)
     }
 
     @Test func rawComparesIgnoringWhitespace() throws {

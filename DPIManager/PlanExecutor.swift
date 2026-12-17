@@ -20,7 +20,7 @@ enum PlanLog {
     enum Entry: Equatable {
         case wrote(String)
         case removed(String)
-        case backedUp(String, to: String)
+        case backedUp(to: String)
         case displayResolutionEnabled
     }
 
@@ -38,7 +38,7 @@ enum PlanLog {
         if let path = line.removingPrefix("wrote ") { return .wrote(path) }
         if let path = line.removingPrefix("removed ") { return .removed(path) }
         if let match = line.wholeMatch(of: #/backed up (?<path>.*?DisplayProductID-[0-9a-f]+) to (?<backup>.+)/#) {
-            return .backedUp(String(match.path), to: String(match.backup))
+            return .backedUp(to: String(match.backup))
         }
         return nil
     }
@@ -65,7 +65,7 @@ extension PlanResult {
             switch entry {
             case .wrote(let path): written.append(path)
             case .removed(let path): removed.append(path)
-            case .backedUp(_, let backup): backups.append(backup)
+            case .backedUp(let backup): backups.append(backup)
             case .displayResolutionEnabled: enabledDisplayResolution = true
             }
         }

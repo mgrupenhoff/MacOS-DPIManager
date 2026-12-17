@@ -112,10 +112,18 @@ struct ProfileTests {
         #expect(sizeMessage.contains("displays[1].nativeSize") && sizeMessage.contains("1920*1080"))
     }
 
+    @Test func aSyntaxErrorSaysWhereItIs() throws {
+        let broken = try Self.writeConfig("{\n  \"displays\": [\n}")
+        defer { try? FileManager.default.removeItem(at: broken) }
+
+        let message = try #require(throws: ProfileError.self) { try ProfileConfig.load(from: broken) }.localizedDescription
+        #expect(message.hasPrefix("\(broken.lastPathComponent): ") && message.contains("line 3"))
+    }
+
     private static func display(name: String, vendor: UInt32, product: UInt32, native: PixelSize?,
                                 current: DisplayMode? = nil, widthMM: Double? = nil) -> Display {
         Display(id: vendor, vendorID: vendor, productID: product, name: name,
-                isAppleSilicon: true, nativeSize: native, isBuiltin: false, isMain: false,
+                nativeSize: native, isBuiltin: false, isMain: false,
                 currentMode: current, physicalWidthMM: widthMM)
     }
 
@@ -196,5 +204,90 @@ struct ProfileTests {
 
     @Test func noNativeSizeNoDefault() {
         #expect(DisplayProfile.defaultProfile(for: Self.display(name: "?", vendor: 1, product: 2, native: nil)) == nil)
+    }
+
+    @Test func evenOnlySizesFor1080pAndUltrawide() throws {
+        // Native 1920x1080, evenOnly ignores step (here step 2 would otherwise drop 1680x945).
+        let acer = DisplayProfile(
+            vendorID: 0x472, productID: 0xEAA,
+            nativeSize: PixelSize(width: 1920, height: 1080),
+            sizes: .init(aspectRatio: .init(minWidth: 1280, maxWidth: 1920, step: 2, evenOnly: true))
+        )
+        #expect(try acer.resolvedSizes().map(\.description) == [
+            "1280x720", "1440x810", "1600x900", "1680x945", "1920x1080",
+        ])
+        #expect(try acer.override().sizes == acer.resolvedSizes())
+
+        // Native 3440x1440 (43:18), minWidth 1720, maxWidth 3072, evenOnly.
+        let dell = DisplayProfile(
+            vendorID: 0x10AC, productID: 0xA132,
+            nativeSize: PixelSize(width: 3440, height: 1440),
+            sizes: .init(aspectRatio: .init(minWidth: 1720, maxWidth: 3072, step: 3, evenOnly: true))
+        )
+        #expect(try dell.resolvedSizes().map(\.description) == [
+            "1720x720", "2150x900", "2580x1080", "3010x1260",
+        ])
+        #expect(try dell.override().sizes == dell.resolvedSizes())
+    }
+
+    @Test func evenOnlyNeverFiltersExtrasAndUsesNativeOrRatioOf() throws {
+        // Extra sizes are kept verbatim even when they don't scale evenly.
+        let withExtras = DisplayProfile(
+            vendorID: 1, productID: 2,
+            nativeSize: PixelSize(width: 1920, height: 1080),
+            sizes: .init(
+                aspectRatio: .init(minWidth: 1280, maxWidth: 1600, evenOnly: true),
+                extra: [PixelSize(width: 1296, height: 729), PixelSize(width: 1600, height: 1000)]
+            )
+        )
+        #expect(try withExtras.resolvedSizes().map(\.description) == [
+            "1296x729", "1600x1000", "1280x720", "1440x810", "1600x900",
+        ])
+
+        // Without nativeSize, evenOnly filters against range.of.
+        let usingOf = DisplayProfile(
+            vendorID: 1, productID: 2,
+            sizes: .init(aspectRatio: .init(of: PixelSize(width: 3440, height: 1440),
+                                            minWidth: 1720, maxWidth: 3072, evenOnly: true))
+        )
+        #expect(try usingOf.resolvedSizes().map(\.description) == [
+            "1720x720", "2150x900", "2580x1080", "3010x1260",
+        ])
+
+        // With both nativeSize and range.of, evenOnly filters against nativeSize.
+        let nativeAndOf = DisplayProfile(
+            vendorID: 1, productID: 2,
+            nativeSize: PixelSize(width: 1920, height: 1080),
+            sizes: .init(aspectRatio: .init(of: PixelSize(width: 2560, height: 1440),
+                                            minWidth: 1280, maxWidth: 1920, evenOnly: true))
+        )
+        #expect(try nativeAndOf.resolvedSizes().map(\.description) == [
+            "1280x720", "1440x810", "1600x900", "1680x945", "1920x1080",
+        ])
+    }
+
+    @Test func evenOnlyJSONRoundTrip() throws {
+        let base = DisplayProfile(
+            vendorID: 0x472, productID: 0xEAA,
+            nativeSize: PixelSize(width: 1920, height: 1080),
+            sizes: .init(aspectRatio: .init(minWidth: 1280, maxWidth: 1920, evenOnly: nil))
+        )
+        let nilJSON = String(decoding: try ProfileConfig(displays: [base]).jsonData(), as: UTF8.self)
+        #expect(!nilJSON.contains("evenOnly"))
+
+        var explicitFalse = base
+        explicitFalse.sizes?.aspectRatio?.evenOnly = false
+        let falseJSON = String(decoding: try ProfileConfig(displays: [explicitFalse]).jsonData(), as: UTF8.self)
+        #expect(!falseJSON.contains("evenOnly"))
+        let decodedFalse = try JSONDecoder().decode(ProfileConfig.self, from: Data(falseJSON.utf8))
+        #expect(decodedFalse.displays[0].sizes?.aspectRatio?.evenOnly == nil)
+
+        var explicitTrue = base
+        explicitTrue.sizes?.aspectRatio?.evenOnly = true
+        let trueJSON = String(decoding: try ProfileConfig(displays: [explicitTrue]).jsonData(), as: UTF8.self)
+        #expect(trueJSON.contains(#""evenOnly" : true"#))
+        let decodedTrue = try JSONDecoder().decode(ProfileConfig.self, from: Data(trueJSON.utf8))
+        #expect(decodedTrue.displays[0] == explicitTrue)
+        #expect(decodedTrue.displays[0].sizes?.aspectRatio?.evenOnly == true)
     }
 }

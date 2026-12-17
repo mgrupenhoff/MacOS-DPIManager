@@ -15,7 +15,7 @@ struct CommandLineToolTests {
 
     private static func display(_ name: String, vendor: UInt32, product: UInt32, builtin: Bool = false) -> Display {
         Display(id: vendor, vendorID: vendor, productID: product, name: name,
-                isAppleSilicon: true, nativeSize: PixelSize(width: 1920, height: 1080), isBuiltin: builtin, isMain: builtin,
+                nativeSize: PixelSize(width: 1920, height: 1080), isBuiltin: builtin, isMain: builtin,
                 currentMode: DisplayMode(pointSize: PixelSize(width: 1600, height: 900),
                                          pixelSize: PixelSize(width: 3200, height: 1800), refreshRate: 60),
                 physicalWidthMM: 344)
@@ -77,8 +77,8 @@ struct CommandLineToolTests {
 
         let (status, output) = Self.run(["install", "--dry-run"], root: root)
         #expect(status == 0)
-        #expect(output.contains("override Acer different"))
-        #expect(output.contains("\n  installed file doesn't parse"))
+        #expect(output.contains("override Acer unreadable"))
+        #expect(output.contains("\n  The installed file doesn't parse ("))
         #expect(try FileManager.default.subpathsOfDirectory(atPath: root.path).sorted() == before)
         #expect(try Data(contentsOf: file) == Data("<plist".utf8))
     }
@@ -137,5 +137,29 @@ struct CommandLineToolTests {
     func badArgumentsAreUsageErrors(args: [String]) {
         let (status, _) = Self.run(args, root: FileManager.default.temporaryDirectory)
         #expect(status == 64)
+    }
+
+    @Test func installUsesEvenOnlyFilterFromConfig() throws {
+        let root = try TempRoot()
+        let profile = DisplayProfile(
+            name: "Acer", vendorID: 0x472, productID: 0xEAA,
+            nativeSize: PixelSize(width: 1920, height: 1080),
+            sizes: .init(aspectRatio: .init(minWidth: 1280, maxWidth: 1920, step: 2, evenOnly: true))
+        )
+        var plans: [InstallPlan] = []
+        let env = CommandLineTool.Environment(
+            config: ProfileConfig(displays: [profile]),
+            root: root.url,
+            displays: { Self.displays },
+            displayResolutionEnabled: { true },
+            runner: { plans.append($0); return [] }
+        )
+
+        let (status, _) = Self.run(["install"], environment: env)
+        #expect(status == 0)
+        #expect(plans == [InstallPlan(actions: [.write(vendorID: 0x472, productID: 0xEAA, contents: try profile.fileContents())])])
+        let plist = try OverrideStatus.parse(try profile.fileContents())
+        let entries = try #require(plist["scale-resolutions"] as? [Data])
+        #expect(entries.count == 5)
     }
 }

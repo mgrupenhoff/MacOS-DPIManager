@@ -32,7 +32,7 @@ enum ProfileError: LocalizedError {
 /// How one display's override file is made: a native size, the sizes to offer
 /// and how each is written. Stored as JSON in `ProfileConfig`.
 struct DisplayProfile: Equatable, DisplayModelIdentified {
-    struct AspectRatioRange: Codable, Equatable {
+    struct AspectRatioRange: Equatable {
         /// The size whose aspect ratio is used. Defaults to the profile's `nativeSize`.
         var of: PixelSize?
         var minWidth: UInt32
@@ -40,6 +40,8 @@ struct DisplayProfile: Equatable, DisplayModelIdentified {
         var maxWidth: UInt32?
         /// Use every `step`th multiple of the reduced ratio. Defaults to 1.
         var step: UInt32?
+        /// Keep only sizes that scale evenly on the panel's native size, ignoring `step`.
+        var evenOnly: Bool?
     }
 
     struct Sizes: Codable, Equatable {
@@ -71,13 +73,19 @@ struct DisplayProfile: Equatable, DisplayModelIdentified {
     /// The file's exact contents. Excludes every generated field.
     var raw: String?
 
+    /// `defaultProfile(for:nativeSize:)` with the display's detected native size.
+    static func defaultProfile(for display: Display) -> DisplayProfile? {
+        defaultProfile(for: display, nativeSize: display.nativeSize)
+    }
+
     /// A starting profile for a connected display: its detected native size and
     /// the exact-ratio sizes from the largest width the 2x backing store allows
     /// (at most the native width) down to two thirds of it. The step keeps sizes
     /// at least 32 pixels apart, which also keeps the list short for fine ratios.
-    /// Nil when the native size is unknown or too wide to have a size.
-    static func defaultProfile(for display: Display) -> DisplayProfile? {
-        guard let native = display.nativeSize else { return nil }
+    /// Nil when the native size is unknown or too wide to have a size. `nativeSize` replaces the
+    /// detected one, for a size the user entered.
+    static func defaultProfile(for display: Display, nativeSize: PixelSize?) -> DisplayProfile? {
+        guard let native = nativeSize else { return nil }
         let ratioWidth = native.reducedRatio.width
         let largestWidth = min(native.width, maxBackingWidth / 2) / ratioWidth * ratioWidth
         guard largestWidth > 0 else { return nil }
@@ -109,16 +117,24 @@ struct DisplayProfile: Equatable, DisplayModelIdentified {
     /// How messages refer to this display: its name, else its IDs.
     var label: String { name ?? modelIDDescription }
 
+    /// The aspect-ratio range's sizes, ascending. Empty without a range.
+    func rangeSizes() throws -> [PixelSize] {
+        guard let range = sizes?.aspectRatio else { return [] }
+        guard let source = range.of ?? nativeSize else {
+            throw ProfileError.missingAspectRatioSource(display: label)
+        }
+        if range.evenOnly == true {
+            let native = nativeSize ?? source
+            return PixelSize.aspectRatioSizes(of: source, minWidth: range.minWidth, maxWidth: range.maxWidth)
+                .filter { $0.scalesEvenly(on: native) }
+        }
+        return PixelSize.aspectRatioSizes(of: source, minWidth: range.minWidth,
+                                          maxWidth: range.maxWidth, step: range.step ?? 1)
+    }
+
     /// Sizes in file order: `extra` first, then the aspect-ratio range; duplicates dropped, first kept.
     func resolvedSizes() throws -> [PixelSize] {
-        var sizes = sizes?.extra ?? []
-        if let range = self.sizes?.aspectRatio {
-            guard let source = range.of ?? nativeSize else {
-                throw ProfileError.missingAspectRatioSource(display: label)
-            }
-            sizes += PixelSize.aspectRatioSizes(of: source, minWidth: range.minWidth,
-                                                maxWidth: range.maxWidth, step: range.step ?? 1)
-        }
+        let sizes = (sizes?.extra ?? []) + (try rangeSizes())
         var seen = Set<PixelSize>()
         return sizes.filter { seen.insert($0).inserted }
     }
@@ -145,6 +161,33 @@ struct DisplayProfile: Equatable, DisplayModelIdentified {
             throw ProfileError.rawWithGeneratedFields(display: label)
         }
         return Data(raw.utf8)
+    }
+}
+
+/// `evenOnly` is omitted unless true so existing configs and output stay unchanged.
+extension DisplayProfile.AspectRatioRange: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case of, minWidth, maxWidth, step, evenOnly
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        of = try container.decodeIfPresent(PixelSize.self, forKey: .of)
+        minWidth = try container.decode(UInt32.self, forKey: .minWidth)
+        maxWidth = try container.decodeIfPresent(UInt32.self, forKey: .maxWidth)
+        step = try container.decodeIfPresent(UInt32.self, forKey: .step)
+        evenOnly = try container.decodeIfPresent(Bool.self, forKey: .evenOnly)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(of, forKey: .of)
+        try container.encode(minWidth, forKey: .minWidth)
+        try container.encodeIfPresent(maxWidth, forKey: .maxWidth)
+        try container.encodeIfPresent(step, forKey: .step)
+        if evenOnly == true {
+            try container.encode(true, forKey: .evenOnly)
+        }
     }
 }
 
@@ -196,7 +239,7 @@ struct ProfileConfig: Equatable {
         do {
             return try JSONDecoder().decode(ProfileConfig.self, from: Data(contentsOf: url))
         } catch let error as DecodingError {
-            throw ProfileError.invalidConfig("\(url.path): \(error.configDescription)")
+            throw ProfileError.invalidConfig("\(url.lastPathComponent): \(error.configDescription)")
         }
     }
 
@@ -240,7 +283,16 @@ private extension DecodingError {
         let path = (context.codingPath + [missingKey].compactMap { $0 }).reduce(into: "") { path, key in
             if let index = key.intValue { path += "[\(index)]" } else { path += (path.isEmpty ? "" : ".") + key.stringValue }
         }
-        let problem = missingKey == nil ? context.debugDescription : "missing value"
+        let problem = missingKey == nil ? context.problem : "missing value"
         return path.isEmpty ? problem : "\(path): \(problem)"
+    }
+}
+
+private extension DecodingError.Context {
+    /// What went wrong. For malformed JSON that is the parser's message, which says where
+    /// ("Unexpected character 'n' around line 1, column 4."), not the generic debug text.
+    var problem: String {
+        let parserMessage = (underlyingError as NSError?)?.userInfo[NSDebugDescriptionErrorKey] as? String
+        return parserMessage ?? debugDescription
     }
 }

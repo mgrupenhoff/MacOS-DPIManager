@@ -9,7 +9,7 @@ struct DisplayOverrideTests {
         let override = DisplayOverride(
             vendorID: 0x10AC,
             productID: 0xA132,
-            sizes: try DisplayManager.parseResolutions("3440x1440"),
+            sizes: ["3440x1440", "2752x1152", "2580x1080", "2365x990", "1935x810", "1720x720"].map { PixelSize($0)! },
             nativeSize: PixelSize(width: 3440, height: 1440),
             targetDefaultPPMM: 10.0699301
         )
@@ -20,7 +20,7 @@ struct DisplayOverrideTests {
         let override = DisplayOverride(
             vendorID: 0x10AC,
             productID: 0xA132,
-            sizes: try DisplayManager.parseResolutions("2560x1080, 2752x1152 2838x1188,2924x1224 3010x1260"),
+            sizes: ["2560x1080", "2752x1152", "2838x1188", "2924x1224", "3010x1260"].map { PixelSize($0)! },
             targetDefaultPPMM: 10.0699301
         )
         #expect(try Fixtures.parse(override.xmlData()) == Fixtures.plist("dell.plist"))
@@ -33,10 +33,6 @@ struct DisplayOverrideTests {
             Data([0, 0, 0x0C, 0x80, 0, 0, 0x07, 0x08, 0, 0, 0, 0x04, 0, 0x80, 0, 0]),
         ])
         #expect(override.propertyList["DisplayPixelDimensions"] == nil)
-    }
-
-    @Test func rejectsInvalidCustomResolution() {
-        #expect(throws: (any Error).self) { try DisplayManager.parseResolutions("1920x") }
     }
 }
 
@@ -115,21 +111,6 @@ struct EDIDTests {
     @Test func rejectsTruncatedOrInvalidEDID() {
         #expect(EDID(dell.prefix(100)) == nil)
         #expect(EDID(Data(count: 128)) == nil)
-    }
-}
-
-struct NativeSizeInputTests {
-    @Test func emptyFieldsMeanNoNativeSize() throws {
-        #expect(try DisplayManager.parseNativeSize(width: " ", height: "") == nil)
-    }
-
-    @Test func trimsWhitespaceAndNewlines() throws {
-        #expect(try DisplayManager.parseNativeSize(width: "1920\n", height: " 1080") == PixelSize(width: 1920, height: 1080))
-    }
-
-    @Test(arguments: [("1920", ""), ("abc", "1080"), ("0", "1080"), ("192000", "1080")])
-    func rejectsPartialOrInvalidInput(width: String, height: String) {
-        #expect(throws: (any Error).self) { try DisplayManager.parseNativeSize(width: width, height: height) }
     }
 }
 
