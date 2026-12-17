@@ -2,6 +2,7 @@ import Foundation
 
 enum ProfileError: LocalizedError {
     case noSizes(display: String)
+    case noVariants(display: String)
     case rawProfile(display: String)
     case rawWithGeneratedFields(display: String)
     case missingAspectRatioSource(display: String)
@@ -12,6 +13,8 @@ enum ProfileError: LocalizedError {
         switch self {
         case .noSizes(let display):
             "\(display): the profile yields no sizes. Check sizes.extra and the aspectRatio minWidth, maxWidth and step."
+        case .noVariants(let display):
+            "\(display): variants is empty, so the override would have no entries. Remove it for the default or list at least one."
         case .rawProfile(let display):
             "\(display): a raw profile is installed verbatim and has no generated override."
         case .rawWithGeneratedFields(let display):
@@ -69,25 +72,38 @@ struct DisplayProfile: Equatable, DisplayModelIdentified {
     var raw: String?
 
     /// A starting profile for a connected display: its detected native size and
-    /// every exact-ratio size from two thirds of the native width up to the native
-    /// width (capped so the 2x backing store stays within `maxBackingWidth`).
-    /// Nil when the native size is unknown.
+    /// the exact-ratio sizes from the largest width the 2x backing store allows
+    /// (at most the native width) down to two thirds of it. The step keeps sizes
+    /// at least 32 pixels apart, which also keeps the list short for fine ratios.
+    /// Nil when the native size is unknown or too wide to have a size.
     static func defaultProfile(for display: Display) -> DisplayProfile? {
         guard let native = display.nativeSize else { return nil }
-        let range = AspectRatioRange(minWidth: (native.width * 2 + 2) / 3,
-                                     maxWidth: min(native.width, maxBackingWidth / 2), step: 1)
+        let ratioWidth = native.reducedRatio.width
+        let largestWidth = min(native.width, maxBackingWidth / 2) / ratioWidth * ratioWidth
+        guard largestWidth > 0 else { return nil }
+
+        let step = (32 + ratioWidth - 1) / ratioWidth
+        let largest = largestWidth / ratioWidth
+        let twoThirds = (2 * largestWidth + 3 * ratioWidth - 1) / (3 * ratioWidth)
+        // The smallest k from two thirds up that still lands on the largest size.
+        let smallest = largest - (largest - twoThirds) / step * step
+        let range = AspectRatioRange(minWidth: smallest * ratioWidth, maxWidth: largestWidth, step: step)
         var profile = DisplayProfile(name: display.name, vendorID: display.vendorID, productID: display.productID,
                                      nativeSize: native, sizes: Sizes(aspectRatio: range))
-        if let mode = display.currentMode, let widthMM = display.physicalWidthMM {
-            profile.targetDefaultPPMM = targetPPMM(backingWidth: mode.width, physicalWidthMM: widthMM)
+
+        // A profile whose sizes can't be resolved has no sizes to match, so it gets no default PPMM.
+        if let mode = display.currentMode, mode.isHiDPI, let widthMM = display.physicalWidthMM,
+           (try? profile.resolvedSizes())?.contains(mode.pointSize) == true {
+            profile.targetDefaultPPMM = targetPPMM(looksLikeWidth: mode.pointSize.width, physicalWidthMM: widthMM)
         }
         return profile
     }
 
     /// The `target-default-ppmm` that makes a mode the "Default": macOS labels
     /// the mode whose backing pixels per millimeter of physical width are closest to it.
-    static func targetPPMM(backingWidth: UInt32, physicalWidthMM: Double) -> Double {
-        Double(backingWidth) / physicalWidthMM
+    /// A HiDPI mode's backing width is twice its "looks like" width.
+    static func targetPPMM(looksLikeWidth: UInt32, physicalWidthMM: Double) -> Double {
+        2 * Double(looksLikeWidth) / physicalWidthMM
     }
 
     /// How messages refer to this display: its name, else its IDs.
@@ -113,6 +129,7 @@ struct DisplayProfile: Equatable, DisplayModelIdentified {
         let sizes = try resolvedSizes()
         guard !sizes.isEmpty else { throw ProfileError.noSizes(display: label) }
         let variants = variants ?? Self.defaultVariants
+        guard !variants.isEmpty else { throw ProfileError.noVariants(display: label) }
         let largest = sizes.map { max($0.width, $0.height) }.max() ?? 0
         for variant in variants where variant.scale == 0 || UInt64(largest) * UInt64(variant.scale) > UInt64(Self.maxEntrySide) {
             throw ProfileError.entryTooLarge(display: label, entry: "scale \(variant.scale)")

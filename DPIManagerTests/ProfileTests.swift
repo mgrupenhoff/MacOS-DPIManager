@@ -113,35 +113,85 @@ struct ProfileTests {
     }
 
     private static func display(name: String, vendor: UInt32, product: UInt32, native: PixelSize?,
-                                current: PixelSize? = nil, widthMM: Double? = nil) -> Display {
-        Display(id: "\(vendor)-\(product)", index: 0, vendorID: vendor, productID: product, name: name,
-                isAppleSilicon: true, nativeSize: native, isBuiltin: false, isMain: false, currentMode: current, physicalWidthMM: widthMM)
+                                current: DisplayMode? = nil, widthMM: Double? = nil) -> Display {
+        Display(id: vendor, vendorID: vendor, productID: product, name: name,
+                isAppleSilicon: true, nativeSize: native, isBuiltin: false, isMain: false,
+                currentMode: current, physicalWidthMM: widthMM)
+    }
+
+    private static func hiDPI(_ width: UInt32, _ height: UInt32) -> DisplayMode {
+        DisplayMode(pointSize: PixelSize(width: width, height: height),
+                    pixelSize: PixelSize(width: width * 2, height: height * 2), refreshRate: 60)
     }
 
     @Test func defaultForAcer() throws {
         let acer = Self.display(name: "Acer", vendor: 0x472, product: 0xEAA, native: PixelSize(width: 1920, height: 1080),
-                                current: PixelSize(width: 3200, height: 1800), widthMM: 344)
+                                current: Self.hiDPI(1600, 900), widthMM: 344)
         let profile = try #require(DisplayProfile.defaultProfile(for: acer))
         let sizes = try profile.resolvedSizes()
-        #expect(sizes.count == 41)
+        #expect(profile.sizes?.aspectRatio?.step == 2)
+        #expect(sizes.count == 21)
         #expect(sizes.first?.description == "1280x720" && sizes.last?.description == "1920x1080")
+        #expect(sizes.contains(PixelSize(width: 1600, height: 900)))
         #expect(profile.variants == nil)
         #expect(profile.targetDefaultPPMM == 3200.0 / 344.0)
     }
 
     @Test func defaultForDell() throws {
-        let dell = Self.display(name: "Dell", vendor: 0x10AC, product: 0xA132, native: PixelSize(width: 3440, height: 1440))
+        let dell = Self.display(name: "Dell", vendor: 0x10AC, product: 0xA132, native: PixelSize(width: 3440, height: 1440),
+                                current: Self.hiDPI(2580, 1080), widthMM: 799)
         let profile = try #require(DisplayProfile.defaultProfile(for: dell))
-        #expect(profile.sizes?.aspectRatio?.minWidth == 2294)
-        #expect(profile.sizes?.aspectRatio?.maxWidth == 3072)
+        #expect(profile.sizes?.aspectRatio?.maxWidth == 3053)
+        #expect(profile.sizes?.aspectRatio?.step == 1)
         let sizes = try profile.resolvedSizes()
-        #expect(sizes.count == 18)
-        #expect(sizes.first?.description == "2322x972" && sizes.last?.description == "3053x1278")
-        #expect(profile.targetDefaultPPMM == nil)
+        // Two thirds of 3053 is 2035.3; the first multiple of 43 at or above it is 43 * 48.
+        #expect(sizes.first?.width == 43 * 48 && sizes.last?.width == 3053)
+        #expect(sizes.allSatisfy { $0.width % 43 == 0 && $0.height == $0.width / 43 * 18 })
+        let targetPPMM = try #require(profile.targetDefaultPPMM)
+        #expect(abs(targetPPMM - 5160.0 / 799.0) < 0.001)
     }
 
-    @Test func dellPPMMMatchesFinding() {
-        #expect(abs(DisplayProfile.targetPPMM(backingWidth: 5160, physicalWidthMM: 799) - 6.458) < 0.001)
+    @Test func defaultForWideAndFinePanels() throws {
+        for (width, height) in [(5120, 2880), (3000, 2000), (1920, 1200), (1366, 768)] as [(UInt32, UInt32)] {
+            let panel = Self.display(name: "Panel", vendor: 1, product: 2, native: PixelSize(width: width, height: height))
+            let profile = try #require(DisplayProfile.defaultProfile(for: panel))
+            let sizes = try profile.resolvedSizes()
+            #expect(!sizes.isEmpty && sizes.count <= 40, "\(width)x\(height): \(sizes.count) sizes")
+            let largest = try #require(sizes.last)
+            #expect(largest.width <= DisplayProfile.maxBackingWidth / 2)
+            #expect(sizes == sizes.sorted { $0.width < $1.width })
+            #expect(largest.width == profile.sizes?.aspectRatio?.maxWidth)
+            #expect(try #require(sizes.first).width * 3 >= largest.width * 2)
+        }
+    }
+
+    @Test func noDefaultPPMMForNonHiDPIOrUnlistedMode() throws {
+        let native = PixelSize(width: 1920, height: 1080)
+        let oneX = DisplayMode(pointSize: native, pixelSize: native, refreshRate: 60)
+        for mode in [oneX, Self.hiDPI(1680, 945)] {
+            let panel = Self.display(name: "Acer", vendor: 1, product: 2, native: native, current: mode, widthMM: 344)
+            #expect(try #require(DisplayProfile.defaultProfile(for: panel)).targetDefaultPPMM == nil)
+        }
+    }
+
+    @Test func emptyVariantsThrow() throws {
+        let profile = DisplayProfile(vendorID: 1, productID: 2, sizes: .init(extra: [PixelSize(width: 1600, height: 900)]),
+                                     variants: [])
+        let error = try #require(throws: ProfileError.self) { try profile.override() }
+        guard case .noVariants = error else { Issue.record("wrong error \(error)"); return }
+    }
+
+    @Test func pixelSizeAcceptsTimesSign() {
+        #expect(PixelSize("1600×900") == PixelSize(width: 1600, height: 900))
+        #expect(PixelSize("1600X900") == PixelSize(width: 1600, height: 900))
+    }
+
+    @Test func displayModeDescription() {
+        let size = PixelSize(width: 1600, height: 900)
+        let doubled = PixelSize(width: 3200, height: 1800)
+        #expect(DisplayMode(pointSize: size, pixelSize: doubled, refreshRate: 59.94).description == "1600x900 HiDPI 60 Hz")
+        #expect(DisplayMode(pointSize: size, pixelSize: size, refreshRate: 60).description == "1600x900 60 Hz")
+        #expect(DisplayMode(pointSize: size, pixelSize: size, refreshRate: 0).description == "1600x900")
     }
 
     @Test func noNativeSizeNoDefault() {

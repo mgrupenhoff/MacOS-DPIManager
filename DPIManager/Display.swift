@@ -1,17 +1,34 @@
+import CoreGraphics
 import Foundation
 
+/// A display mode: its size in points ("looks like"), its backing-store size in pixels and its refresh rate.
+struct DisplayMode: Hashable, CustomStringConvertible {
+    let pointSize: PixelSize
+    let pixelSize: PixelSize
+    /// 0 when the mode doesn't report one.
+    let refreshRate: Double
+
+    var isHiDPI: Bool { pixelSize.width == 2 * pointSize.width }
+
+    /// `1600x900 HiDPI 60 Hz`, `1920x1080 60 Hz`, or just `1920x1080` without a refresh rate.
+    var description: String {
+        [pointSize.description, isHiDPI ? "HiDPI" : nil, refreshRate > 0 ? "\(Int(refreshRate.rounded())) Hz" : nil]
+            .compactMap { $0 }
+            .joined(separator: " ")
+    }
+}
+
 struct Display: Identifiable, Hashable, DisplayModelIdentified {
-    let id: String
-    let index: Int
+    let id: CGDirectDisplayID
     let vendorID: UInt32
     let productID: UInt32
     let name: String
     var isAppleSilicon: Bool
     let nativeSize: PixelSize?
     let isBuiltin: Bool
+    /// The display that has the menu bar's origin (CGDisplayIsMain).
     let isMain: Bool
-    /// The backing-store size of the mode in use.
-    let currentMode: PixelSize?
+    let currentMode: DisplayMode?
     /// The panel's physical width as reported by the display (CGDisplayScreenSize).
     let physicalWidthMM: Double?
 
@@ -24,6 +41,12 @@ struct Display: Identifiable, Hashable, DisplayModelIdentified {
 protocol DisplayModelIdentified {
     var vendorID: UInt32 { get }
     var productID: UInt32 { get }
+}
+
+/// Just the IDs, for code that has no display or profile at hand.
+struct DisplayModelID: DisplayModelIdentified, Hashable {
+    let vendorID: UInt32
+    let productID: UInt32
 }
 
 extension DisplayModelIdentified {

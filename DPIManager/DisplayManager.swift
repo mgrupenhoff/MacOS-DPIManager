@@ -17,22 +17,25 @@ class DisplayManager: ObservableObject {
         isLoading = true
         message = "Detecting displays..."
 
-        DispatchQueue.global(qos: .userInitiated).async {
+        Task { @MainActor in
             let newDisplays = DisplayManager.connectedDisplays()
-
-            DispatchQueue.main.async {
-                self.displays = newDisplays
-                self.isLoading = false
-                if newDisplays.isEmpty {
-                    self.message = "No displays found"
-                } else {
-                    self.message = "Found \(newDisplays.count) display(s)"
-                }
+            displays = newDisplays
+            isLoading = false
+            if newDisplays.isEmpty {
+                message = "No displays found"
+            } else {
+                message = "Found \(newDisplays.count) display(s)"
             }
         }
     }
 
-    static func connectedDisplays() -> [Display] {
+    /// The display to select first: the first external one, else the first.
+    static func defaultDisplay(in displays: [Display]) -> Display? {
+        displays.first { !$0.isBuiltin } ?? displays.first
+    }
+
+    /// On the main actor because `NSScreen` supplies the display names.
+    @MainActor static func connectedDisplays() -> [Display] {
         var displayCount: UInt32 = 0
         var displays: [Display] = []
         var result = CGGetActiveDisplayList(0, nil, &displayCount)
@@ -48,17 +51,14 @@ class DisplayManager: ObservableObject {
             return []
         }
 
-        for (index, displayID) in activeDisplays.enumerated() {
+        for displayID in activeDisplays {
             let vendorID = CGDisplayVendorNumber(displayID)
             let productID = CGDisplayModelNumber(displayID)
 
             let name = displayName(displayID: displayID) ?? "Display \(CGDisplayPixelsWide(displayID))x\(CGDisplayPixelsHigh(displayID))"
 
-            // Two monitors of the same model share vendor and product IDs, so
-            // identify each by its display ID.
             let display = Display(
-                id: "\(displayID)",
-                index: index,
+                id: displayID,
                 vendorID: vendorID,
                 productID: productID,
                 name: name,
@@ -76,7 +76,7 @@ class DisplayManager: ObservableObject {
         return displays
     }
 
-    private static func displayName(displayID: CGDirectDisplayID) -> String? {
+    @MainActor private static func displayName(displayID: CGDirectDisplayID) -> String? {
         // Modern public API — works on Apple Silicon and Intel.
         // Returns the marketing/EDID name (e.g. "Samsung", "BenQ ").
         for screen in NSScreen.screens {
@@ -135,8 +135,12 @@ class DisplayManager: ObservableObject {
         return candidates.max { $0.area < $1.area }
     }
 
-    private static func currentMode(displayID: CGDirectDisplayID) -> PixelSize? {
-        CGDisplayCopyDisplayMode(displayID).map { PixelSize(width: UInt32($0.pixelWidth), height: UInt32($0.pixelHeight)) }
+    private static func currentMode(displayID: CGDirectDisplayID) -> DisplayMode? {
+        CGDisplayCopyDisplayMode(displayID).map {
+            DisplayMode(pointSize: PixelSize(width: UInt32($0.width), height: UInt32($0.height)),
+                        pixelSize: PixelSize(width: UInt32($0.pixelWidth), height: UInt32($0.pixelHeight)),
+                        refreshRate: $0.refreshRate)
+        }
     }
 
     private static func physicalWidthMM(displayID: CGDirectDisplayID) -> Double? {
@@ -246,83 +250,38 @@ class DisplayManager: ObservableObject {
     func applySettings(display: Display, action: String, resolution: String, nativeSize: PixelSize?, icon: String, completion: @escaping (Bool, String) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
             do {
-                if action == "enable" {
-                    try self.enableHiDPI(display: display, resolution: resolution, nativeSize: nativeSize, icon: icon)
-                    DispatchQueue.main.async {
-                        completion(true, "HiDPI enabled for \(display.name). Please reboot to apply changes. You may uninstall this app.")
-                    }
-                } else {
-                    try self.disableHiDPI(display: display)
-                    DispatchQueue.main.async {
-                        completion(true, "HiDPI disabled for \(display.name). Please reboot to apply changes. You may uninstall this app.")
-                    }
-                }
+                let enable = action == "enable"
+                let log = try PrivilegedRunner.run(enable
+                    ? Self.enablePlan(display: display, resolution: resolution, nativeSize: nativeSize)
+                    : Self.disablePlan(display: display))
+                let done = "HiDPI \(enable ? "enabled" : "disabled") for \(display.name). Please reboot to apply changes. You may uninstall this app."
+                let backups = log.compactMap { $0.hasPrefix("backed up ") ? $0.components(separatedBy: " to ").last : nil }
+                let message = backups.isEmpty ? done : done + "\n\nThe previous override was backed up to \(backups.joined(separator: ", "))."
+                DispatchQueue.main.async { completion(true, message) }
             } catch {
-                DispatchQueue.main.async {
-                    completion(false, error.localizedDescription)
-                }
+                DispatchQueue.main.async { completion(false, error.localizedDescription) }
             }
         }
     }
-    
-    private func enableHiDPI(display: Display, resolution: String, nativeSize: PixelSize?, icon: String) throws {
-        let fileURL = DisplayOverride.fileURL(vendorID: display.vendorID, productID: display.productID)
-        let displayDir = fileURL.deletingLastPathComponent().path
-        let displayFile = fileURL.path
 
+    private static func enablePlan(display: Display, resolution: String, nativeSize: PixelSize?) throws -> InstallPlan {
         let override = DisplayOverride(
             vendorID: display.vendorID,
             productID: display.productID,
-            sizes: try Self.parseResolutions(resolution),
+            sizes: try parseResolutions(resolution),
             nativeSize: nativeSize,
             targetDefaultPPMM: 10.0699301
         )
-
-        // Write the plist to a private per-invocation temp directory (mode 0700).
-        // Path is intentionally clean (no spaces / parens) so the elevated shell can read it.
-        let workDir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-            .appendingPathComponent("DPIManager-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(
-            at: workDir,
-            withIntermediateDirectories: true,
-            attributes: [.posixPermissions: 0o700]
-        )
-        defer { try? FileManager.default.removeItem(at: workDir) }
-
-        let tempFile = workDir.appendingPathComponent("override.plist").path
-        try override.xmlData().write(to: URL(fileURLWithPath: tempFile), options: .atomic)
-
-        // Combine all privileged shell commands into one script
-        let fullScript = """
-        mkdir -p "\(displayDir)"
-        cp "\(tempFile)" "\(displayFile)"
-        chown root:wheel "\(displayFile)"
-        chmod 644 "\(displayFile)"
-        rm "\(tempFile)"
-        defaults write /Library/Preferences/com.apple.windowserver DisplayResolutionEnabled -bool YES
-        """
-
-        // Run all at once
-        try executeShellCommand(fullScript)
+        return InstallPlan(actions: [.write(vendorID: display.vendorID, productID: display.productID, contents: try override.xmlData())],
+                           enableDisplayResolution: WindowServerPreferences.displayResolutionEnabled() != true)
     }
 
-    
-    private func disableHiDPI(display: Display) throws {
-        let fileURL = DisplayOverride.fileURL(vendorID: display.vendorID, productID: display.productID)
-        let displayDir = fileURL.deletingLastPathComponent().path
-        let displayFile = fileURL.path
-
-        // Remove only this display's override; other displays from the same
-        // vendor share the directory. rmdir leaves it in place if it isn't empty.
-        let removeScript = """
-        set -e
-        rm -f "\(displayFile)"
-        rmdir "\(displayDir)" 2>/dev/null || true
-        """
-        
-        try executeShellCommand(removeScript)
+    /// Removes only this display's override (backed up first); other displays from the
+    /// same vendor share its directory.
+    private static func disablePlan(display: Display) -> InstallPlan {
+        InstallPlan(actions: [.remove(vendorID: display.vendorID, productID: display.productID)])
     }
-    
+
     /// The native size typed into the UI, or nil when both fields are empty.
     static func parseNativeSize(width: String, height: String) throws -> PixelSize? {
         let width = width.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -388,48 +347,6 @@ class DisplayManager: ObservableObject {
                 return nil
             }
             return PixelSize(width: width, height: height)
-        }
-    }
-    
-    private func executeShellCommand(_ command: String) throws {
-        let script = """
-        #!/bin/bash
-        \(command)
-        """
-
-        // Use a private per-invocation temp directory (mode 0700) with a clean path
-        // (no spaces / parens), so the elevated bash invocation works without quoting gymnastics.
-        let workDir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-            .appendingPathComponent("DPIManager-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(
-            at: workDir,
-            withIntermediateDirectories: true,
-            attributes: [.posixPermissions: 0o700]
-        )
-        defer { try? FileManager.default.removeItem(at: workDir) }
-
-        let tempScript = workDir.appendingPathComponent("hidpi_script.sh").path
-        try script.write(to: URL(fileURLWithPath: tempScript), atomically: true, encoding: .utf8)
-
-        // Defense-in-depth: still use AppleScript's `quoted form of` so that any future
-        // path with special characters (e.g. a user home directory with spaces) remains safe.
-        let appleScript = "do shell script (\"bash \" & quoted form of \"\(tempScript)\") with administrator privileges"
-
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        process.arguments = ["-e", appleScript]
-
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = pipe
-
-        try process.run()
-        process.waitUntilExit()
-
-        if process.terminationStatus != 0 {
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            let output = String(data: data, encoding: .utf8) ?? "Unknown error"
-            throw NSError(domain: "HiDPI", code: Int(process.terminationStatus), userInfo: [NSLocalizedDescriptionKey: output])
         }
     }
 }

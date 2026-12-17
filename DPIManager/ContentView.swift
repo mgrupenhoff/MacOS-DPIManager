@@ -92,12 +92,12 @@ struct ContentView: View {
         .preferredColorScheme(.dark)
         .onAppear {
             if selectedDisplay == nil {
-                selectedDisplay = defaultSelection(in: displayManager.displays)
+                selectedDisplay = DisplayManager.defaultDisplay(in: displayManager.displays)
             }
         }
         .onChange(of: displayManager.displays) { _, newValue in
             if selectedDisplay == nil {
-                selectedDisplay = defaultSelection(in: newValue)
+                selectedDisplay = DisplayManager.defaultDisplay(in: newValue)
             }
         }
         .onChange(of: selectedDisplay) { _, _ in
@@ -198,12 +198,6 @@ struct ContentView: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
         }
-    }
-
-    /// External displays first: overrides are for them, and the built-in panel
-    /// is often the main display, which the list shows first.
-    private func defaultSelection(in displays: [Display]) -> Display? {
-        displays.first { !$0.isBuiltin } ?? displays.first
     }
 
     private func displayRow(display: Display) -> some View {

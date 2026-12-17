@@ -15,23 +15,6 @@ struct OverrideStatusTests {
         </plist>
         """
 
-    /// A temporary overrides root, removed when the test ends.
-    private final class TempRoot {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("DPIManagerTests-\(UUID().uuidString)", isDirectory: true)
-        init() throws { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
-        deinit { try? FileManager.default.removeItem(at: url) }
-
-        func install(_ data: Data, for profile: DisplayProfile) throws {
-            let file = DisplayOverride.fileURL(vendorID: profile.vendorID, productID: profile.productID, root: url)
-            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: file)
-        }
-
-        var files: [String] {
-            (FileManager.default.enumerator(atPath: url.path)?.allObjects as? [String] ?? []).sorted()
-        }
-    }
-
     private static func fixtureProfile(vendorID: UInt32, productID: UInt32) throws -> DisplayProfile {
         try #require(ProfileConfig.load(from: Fixtures.url("config.json")).profile(vendorID: vendorID, productID: productID))
     }

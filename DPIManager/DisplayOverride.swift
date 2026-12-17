@@ -12,15 +12,21 @@ struct PixelSize: Hashable {
     /// reduced ratio, so heights are whole numbers: 1920x1080 is 16:9 and gives
     /// (16k, 9k); 3440x1440 is 43:18 and gives (43k, 18k). Only every `step`th k is used.
     static func aspectRatioSizes(of native: PixelSize, minWidth: UInt32, maxWidth: UInt32?, step: UInt32 = 1) -> [PixelSize] {
-        let divisor = gcd(native.width, native.height)
-        let ratioWidth = native.width / divisor
-        let ratioHeight = native.height / divisor
+        let ratio = native.reducedRatio
+        let ratioWidth = ratio.width
+        let ratioHeight = ratio.height
         let first = minWidth / ratioWidth + (minWidth % ratioWidth == 0 ? 0 : 1)
         let last = (maxWidth ?? native.width) / ratioWidth
         guard step > 0, first <= last else { return [] }
         return stride(from: first, through: last, by: Int(step)).map {
             PixelSize(width: ratioWidth * $0, height: ratioHeight * $0)
         }
+    }
+
+    /// The smallest whole-number size with this aspect ratio: 1920x1080 gives 16x9.
+    var reducedRatio: PixelSize {
+        let divisor = Self.gcd(width, height)
+        return PixelSize(width: width / divisor, height: height / divisor)
     }
 
     private static func gcd(_ a: UInt32, _ b: UInt32) -> UInt32 {
@@ -30,10 +36,10 @@ struct PixelSize: Hashable {
 
 /// The text form `1920x1080`, also used in JSON.
 extension PixelSize: LosslessStringConvertible, Codable {
-    /// Accepts exactly `<width>x<height>`, each 1...16384 (so doubling can't overflow),
-    /// ignoring surrounding whitespace.
+    /// Accepts exactly `<width>x<height>` (also `X` or `×` as the separator), each
+    /// 1...16384 (so doubling can't overflow), ignoring surrounding whitespace.
     init?(_ text: String) {
-        let parts = text.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "x", omittingEmptySubsequences: false)
+        let parts = text.trimmingCharacters(in: .whitespacesAndNewlines).split(omittingEmptySubsequences: false, whereSeparator: { "xX×".contains($0) })
         guard parts.count == 2,
               let width = UInt32(parts[0]), let height = UInt32(parts[1]),
               (1...16384).contains(width), (1...16384).contains(height) else { return nil }
