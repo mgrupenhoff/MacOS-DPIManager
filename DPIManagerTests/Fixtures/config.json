@@ -1,0 +1,60 @@
+{
+  "displays" : [
+    {
+      "name" : "Acer PM161Q",
+      "nativeSize" : "1920x1080",
+      "productID" : "0xeaa",
+      "sizes" : {
+        "aspectRatio" : {
+          "minWidth" : 1280
+        }
+      },
+      "variants" : [
+        {
+          "scale" : 1
+        },
+        {
+          "scale" : 2
+        },
+        {
+          "flags" : [
+            "0x9",
+            "0x200000"
+          ],
+          "scale" : 2
+        }
+      ],
+      "vendorID" : "0x472"
+    },
+    {
+      "name" : "Dell U3419W",
+      "productID" : "0xa132",
+      "sizes" : {
+        "aspectRatio" : {
+          "maxWidth" : 3072,
+          "minWidth" : 2752,
+          "of" : "3440x1440",
+          "step" : 2
+        },
+        "extra" : [
+          "2560x1080"
+        ]
+      },
+      "targetDefaultPPMM" : 10.0699301,
+      "variants" : [
+        {
+          "scale" : 2
+        },
+        {
+          "flags" : [
+            "0x4",
+            "0x800000"
+          ],
+          "scale" : 2
+        }
+      ],
+      "vendorID" : "0x10ac"
+    }
+  ],
+  "version" : 1
+}

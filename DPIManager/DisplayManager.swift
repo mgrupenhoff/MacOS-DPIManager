@@ -18,7 +18,7 @@ class DisplayManager: ObservableObject {
         message = "Detecting displays..."
 
         DispatchQueue.global(qos: .userInitiated).async {
-            let newDisplays = self.getConnectedDisplays()
+            let newDisplays = DisplayManager.connectedDisplays()
 
             DispatchQueue.main.async {
                 self.displays = newDisplays
@@ -32,7 +32,7 @@ class DisplayManager: ObservableObject {
         }
     }
 
-    private func getConnectedDisplays() -> [Display] {
+    static func connectedDisplays() -> [Display] {
         var displayCount: UInt32 = 0
         var displays: [Display] = []
         var result = CGGetActiveDisplayList(0, nil, &displayCount)
@@ -52,22 +52,22 @@ class DisplayManager: ObservableObject {
             let vendorID = CGDisplayVendorNumber(displayID)
             let productID = CGDisplayModelNumber(displayID)
 
-            let name = getDisplayName(displayID: displayID) ?? "Display \(CGDisplayPixelsWide(displayID))x\(CGDisplayPixelsHigh(displayID))"
+            let name = displayName(displayID: displayID) ?? "Display \(CGDisplayPixelsWide(displayID))x\(CGDisplayPixelsHigh(displayID))"
 
             // Two monitors of the same model share vendor and product IDs, so
             // identify each by its display ID.
             let display = Display(
                 id: "\(displayID)",
                 index: index,
-                // Unpadded lowercase hex, as in macOS's own override paths
-                // (DisplayVendorID-472/DisplayProductID-eaa, not DisplayVendorID-0472).
-                vendorID: String(vendorID, radix: 16),
-                productID: String(productID, radix: 16),
+                vendorID: vendorID,
+                productID: productID,
                 name: name,
                 isAppleSilicon: DisplayManager.isAppleSiliconMac,
                 nativeSize: nativeSize(displayID: displayID),
                 isBuiltin: CGDisplayIsBuiltin(displayID) != 0,
-                isMain: CGDisplayIsMain(displayID) != 0
+                isMain: CGDisplayIsMain(displayID) != 0,
+                currentMode: currentMode(displayID: displayID),
+                physicalWidthMM: physicalWidthMM(displayID: displayID)
             )
 
             displays.append(display)
@@ -76,7 +76,7 @@ class DisplayManager: ObservableObject {
         return displays
     }
 
-    private func getDisplayName(displayID: CGDirectDisplayID) -> String? {
+    private static func displayName(displayID: CGDirectDisplayID) -> String? {
         // Modern public API — works on Apple Silicon and Intel.
         // Returns the marketing/EDID name (e.g. "Samsung", "BenQ ").
         for screen in NSScreen.screens {
@@ -125,7 +125,7 @@ class DisplayManager: ObservableObject {
     /// the mode macOS flags as native. Either can be too small: macOS sometimes
     /// guesses a smaller native size, and an EDID timing can't describe widths
     /// above 4095 (5K panels list a smaller timing there).
-    private func nativeSize(displayID: CGDirectDisplayID) -> PixelSize? {
+    private static func nativeSize(displayID: CGDirectDisplayID) -> PixelSize? {
         let options = [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary
         let modes = CGDisplayCopyAllDisplayModes(displayID, options) as? [CGDisplayMode] ?? []
         let nativeModes = modes
@@ -135,9 +135,18 @@ class DisplayManager: ObservableObject {
         return candidates.max { $0.area < $1.area }
     }
 
+    private static func currentMode(displayID: CGDirectDisplayID) -> PixelSize? {
+        CGDisplayCopyDisplayMode(displayID).map { PixelSize(width: UInt32($0.pixelWidth), height: UInt32($0.pixelHeight)) }
+    }
+
+    private static func physicalWidthMM(displayID: CGDirectDisplayID) -> Double? {
+        let width = CGDisplayScreenSize(displayID).width
+        return width > 0 ? width : nil
+    }
+
     /// The preferred timing from the display's EDID in the IORegistry: "EDID" on
     /// Apple Silicon (IOPortTransportStateDisplayPort), "IODisplayEDID" on Intel.
-    private func edidPreferredSize(displayID: CGDirectDisplayID) -> PixelSize? {
+    private static func edidPreferredSize(displayID: CGDirectDisplayID) -> PixelSize? {
         let vendor = CGDisplayVendorNumber(displayID)
         let product = CGDisplayModelNumber(displayID)
         let serial = CGDisplaySerialNumber(displayID)
@@ -257,13 +266,13 @@ class DisplayManager: ObservableObject {
     }
     
     private func enableHiDPI(display: Display, resolution: String, nativeSize: PixelSize?, icon: String) throws {
-        let targetDir = "/Library/Displays/Contents/Resources/Overrides"
-        let displayDir = "\(targetDir)/DisplayVendorID-\(display.vendorID)"
-        let displayFile = "\(displayDir)/DisplayProductID-\(display.productID)"
+        let fileURL = DisplayOverride.fileURL(vendorID: display.vendorID, productID: display.productID)
+        let displayDir = fileURL.deletingLastPathComponent().path
+        let displayFile = fileURL.path
 
         let override = DisplayOverride(
-            vendorID: UInt32(display.vendorID, radix: 16) ?? 0,
-            productID: UInt32(display.productID, radix: 16) ?? 0,
+            vendorID: display.vendorID,
+            productID: display.productID,
             sizes: try Self.parseResolutions(resolution),
             nativeSize: nativeSize,
             targetDefaultPPMM: 10.0699301
@@ -299,9 +308,9 @@ class DisplayManager: ObservableObject {
 
     
     private func disableHiDPI(display: Display) throws {
-        let targetDir = "/Library/Displays/Contents/Resources/Overrides"
-        let displayDir = "\(targetDir)/DisplayVendorID-\(display.vendorID)"
-        let displayFile = "\(displayDir)/DisplayProductID-\(display.productID)"
+        let fileURL = DisplayOverride.fileURL(vendorID: display.vendorID, productID: display.productID)
+        let displayDir = fileURL.deletingLastPathComponent().path
+        let displayFile = fileURL.path
 
         // Remove only this display's override; other displays from the same
         // vendor share the directory. rmdir leaves it in place if it isn't empty.

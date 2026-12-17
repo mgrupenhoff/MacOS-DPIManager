@@ -220,7 +220,7 @@ struct ContentView: View {
                         .font(.system(size: 12.5, weight: isActive ? .semibold : .medium))
                         .foregroundStyle(isActive ? Color.white : textPrimary)
                         .lineLimit(1)
-                    Text("\(display.vendorID):\(display.productID)")
+                    Text(display.modelIDDescription)
                         .font(.system(size: 10))
                         .foregroundStyle(isActive ? Color.white.opacity(0.75) : textTertiary)
                 }

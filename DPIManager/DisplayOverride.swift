@@ -6,6 +6,56 @@ struct PixelSize: Hashable {
     let height: UInt32
 
     var area: UInt64 { UInt64(width) * UInt64(height) }
+
+    /// Every size with exactly `native`'s aspect ratio, from `minWidth` up to
+    /// `maxWidth` (default: the native width), ascending. Sizes are k times the
+    /// reduced ratio, so heights are whole numbers: 1920x1080 is 16:9 and gives
+    /// (16k, 9k); 3440x1440 is 43:18 and gives (43k, 18k). Only every `step`th k is used.
+    static func aspectRatioSizes(of native: PixelSize, minWidth: UInt32, maxWidth: UInt32?, step: UInt32 = 1) -> [PixelSize] {
+        let divisor = gcd(native.width, native.height)
+        let ratioWidth = native.width / divisor
+        let ratioHeight = native.height / divisor
+        let first = minWidth / ratioWidth + (minWidth % ratioWidth == 0 ? 0 : 1)
+        let last = (maxWidth ?? native.width) / ratioWidth
+        guard step > 0, first <= last else { return [] }
+        return stride(from: first, through: last, by: Int(step)).map {
+            PixelSize(width: ratioWidth * $0, height: ratioHeight * $0)
+        }
+    }
+
+    private static func gcd(_ a: UInt32, _ b: UInt32) -> UInt32 {
+        b == 0 ? a : gcd(b, a % b)
+    }
+}
+
+/// The text form `1920x1080`, also used in JSON.
+extension PixelSize: LosslessStringConvertible, Codable {
+    /// Accepts exactly `<width>x<height>`, each 1...16384 (so doubling can't overflow),
+    /// ignoring surrounding whitespace.
+    init?(_ text: String) {
+        let parts = text.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "x", omittingEmptySubsequences: false)
+        guard parts.count == 2,
+              let width = UInt32(parts[0]), let height = UInt32(parts[1]),
+              (1...16384).contains(width), (1...16384).contains(height) else { return nil }
+        self.init(width: width, height: height)
+    }
+
+    var description: String { "\(width)x\(height)" }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let text = try container.decode(String.self)
+        guard let size = PixelSize(text) else {
+            throw DecodingError.dataCorruptedError(in: container,
+                debugDescription: "Invalid size '\(text)'. Use WIDTHxHEIGHT with each value between 1 and 16384.")
+        }
+        self = size
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(description)
+    }
 }
 
 /// The contents of a display override file
@@ -24,6 +74,15 @@ struct DisplayOverride {
         Variant(scale: 2, flags: []),
         Variant(scale: 2, flags: [0x0000_0004, 0x0080_0000]),
     ]
+
+    static let overridesRoot = URL(fileURLWithPath: "/Library/Displays/Contents/Resources/Overrides")
+
+    /// Where macOS looks for a display's override. Hex is lowercase and unpadded,
+    /// as in macOS's own overrides (DisplayVendorID-472/DisplayProductID-eaa).
+    static func fileURL(vendorID: UInt32, productID: UInt32, root: URL = overridesRoot) -> URL {
+        root.appendingPathComponent("DisplayVendorID-\(String(vendorID, radix: 16))", isDirectory: true)
+            .appendingPathComponent("DisplayProductID-\(String(productID, radix: 16))")
+    }
 
     let vendorID: UInt32
     let productID: UInt32
@@ -65,6 +124,25 @@ struct DisplayOverride {
     private static func bigEndianData(_ values: [UInt32]) -> Data {
         values.reduce(into: Data()) { data, value in
             withUnsafeBytes(of: value.bigEndian) { data.append(contentsOf: $0) }
+        }
+    }
+}
+
+/// JSON form: `{"scale": 2}` or `{"scale": 2, "flags": ["0x9", "0x200000"]}`.
+extension DisplayOverride.Variant: Codable {
+    private enum CodingKeys: String, CodingKey { case scale, flags }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        scale = try container.decode(UInt32.self, forKey: .scale)
+        flags = try container.decodeIfPresent([HexValue].self, forKey: .flags)?.map(\.value) ?? []
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(scale, forKey: .scale)
+        if !flags.isEmpty {
+            try container.encode(flags.map(HexValue.init), forKey: .flags)
         }
     }
 }

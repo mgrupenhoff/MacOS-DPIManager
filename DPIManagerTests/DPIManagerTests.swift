@@ -2,21 +2,8 @@ import Foundation
 import Testing
 @testable import DPIManager
 
-/// The fixtures in Fixtures/ were generated independently in Python
-/// (struct.pack + plistlib). Both sides are parsed with Apple's decoder,
-/// which is what WindowServer uses.
+/// Compared against the independently generated plists in Fixtures/ (see Fixtures.swift).
 struct DisplayOverrideTests {
-
-    private static func fixture(_ name: String) throws -> NSDictionary {
-        let url = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .appendingPathComponent("Fixtures/\(name)")
-        return try parse(Data(contentsOf: url))
-    }
-
-    private static func parse(_ data: Data) throws -> NSDictionary {
-        try #require(PropertyListSerialization.propertyList(from: data, format: nil) as? NSDictionary)
-    }
 
     @Test func dellPresetMatchesFixture() throws {
         let override = DisplayOverride(
@@ -26,7 +13,7 @@ struct DisplayOverrideTests {
             nativeSize: PixelSize(width: 3440, height: 1440),
             targetDefaultPPMM: 10.0699301
         )
-        #expect(try Self.parse(override.xmlData()) == Self.fixture("dell-preset-3440x1440.plist"))
+        #expect(try Fixtures.parse(override.xmlData()) == Fixtures.plist("dell-preset-3440x1440.plist"))
     }
 
     @Test func dellCustomSizesMatchFixture() throws {
@@ -36,7 +23,7 @@ struct DisplayOverrideTests {
             sizes: try DisplayManager.parseResolutions("2560x1080, 2752x1152 2838x1188,2924x1224 3010x1260"),
             targetDefaultPPMM: 10.0699301
         )
-        #expect(try Self.parse(override.xmlData()) == Self.fixture("dell.plist"))
+        #expect(try Fixtures.parse(override.xmlData()) == Fixtures.plist("dell.plist"))
     }
 
     @Test func entriesAreBigEndianWidthHeightFlags() {
@@ -50,6 +37,43 @@ struct DisplayOverrideTests {
 
     @Test func rejectsInvalidCustomResolution() {
         #expect(throws: (any Error).self) { try DisplayManager.parseResolutions("1920x") }
+    }
+}
+
+struct SizeFormatTests {
+    @Test func pixelSizeRoundTripsAsText() throws {
+        #expect(PixelSize("1920x1080") == PixelSize(width: 1920, height: 1080))
+        #expect(PixelSize(width: 2580, height: 1080).description == "2580x1080")
+        let json = try JSONEncoder().encode([PixelSize(width: 16, height: 9)])
+        #expect(String(decoding: json, as: UTF8.self) == #"["16x9"]"#)
+    }
+
+    @Test(arguments: ["1920*1080", "1920x", "x1080", "0x1080", "20000x1080", "-1x5"])
+    func pixelSizeRejects(_ text: String) { #expect(PixelSize(text) == nil) }
+
+    @Test func variantJSON() throws {
+        let v = DisplayOverride.Variant(scale: 2, flags: [0x9, 0x0020_0000])
+        let json = String(decoding: try JSONEncoder().encode(v), as: UTF8.self)
+        #expect(json.contains(#""0x9""#) && json.contains(#""0x200000""#))
+        let plain = try JSONDecoder().decode(DisplayOverride.Variant.self, from: Data(#"{"scale":1}"#.utf8))
+        #expect(plain == .init(scale: 1, flags: []))
+    }
+
+    @Test func acerRatioSizes() {
+        let sizes = PixelSize.aspectRatioSizes(of: PixelSize(width: 1920, height: 1080), minWidth: 1280, maxWidth: nil)
+        #expect(sizes.count == 41)
+        #expect(sizes.first == PixelSize(width: 1280, height: 720))
+        #expect(sizes.last == PixelSize(width: 1920, height: 1080))
+    }
+
+    @Test func dellRatioSizes() {
+        let sizes = PixelSize.aspectRatioSizes(of: PixelSize(width: 3440, height: 1440), minWidth: 2752, maxWidth: 6144 / 2, step: 2)
+        #expect(sizes.map(\.description) == ["2752x1152", "2838x1188", "2924x1224", "3010x1260"])
+    }
+
+    @Test func overridePathIsUnpaddedLowercaseHex() {
+        let url = DisplayOverride.fileURL(vendorID: 0x472, productID: 0xEAA, root: URL(fileURLWithPath: "/r"))
+        #expect(url.path == "/r/DisplayVendorID-472/DisplayProductID-eaa")
     }
 }
 
