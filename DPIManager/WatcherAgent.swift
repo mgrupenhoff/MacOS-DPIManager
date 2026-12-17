@@ -13,13 +13,16 @@ enum WatcherAgentError: LocalizedError, Equatable {
     }
 }
 
-/// Manages the per-user LaunchAgent that runs `DPIManager watch` while a background job is enabled.
+/// Manages the per-user LaunchAgent that runs the watcher helper (`DPIManagerWatcher watch`, see
+/// `AppBundle`) while a background job is enabled.
 /// Only builds launched from `/Applications/` or `<home>/Applications/` may write or load the plist;
 /// any build may unload and remove it.
 struct WatcherAgent {
     /// Everything `WatcherAgent` reads from or invokes on this Mac. Tests replace it with fakes.
     struct Environment {
+        /// The app's bundle identifier.
         var bundleID: String
+        /// The executable the LaunchAgent runs: the watcher helper's.
         var executablePath: String
         var homeDirectory: URL
         var uid: uid_t
@@ -28,8 +31,8 @@ struct WatcherAgent {
 
         static var live: Environment {
             Environment(
-                bundleID: Bundle.main.bundleIdentifier ?? "com.munge.DPIManager",
-                executablePath: Bundle.main.executablePath ?? "",
+                bundleID: AppBundle.bundleID ?? "com.munge.DPIManager",
+                executablePath: AppBundle.helperExecutableURL(inApp: AppBundle.app.bundleURL).path,
                 homeDirectory: FileManager.default.homeDirectoryForCurrentUser,
                 uid: getuid(),
                 launchctl: WatcherAgent.runLaunchctl,

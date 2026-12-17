@@ -273,7 +273,7 @@ struct ProfileConfig: Equatable {
     /// `~/Library/Application Support/<bundle ID>/config.json`, so builds with
     /// different bundle IDs (upstream, other forks) keep separate configs.
     static let defaultURL = URL.applicationSupportDirectory
-        .appendingPathComponent(Bundle.main.bundleIdentifier ?? "DPIManager", isDirectory: true)
+        .appendingPathComponent(AppBundle.bundleID ?? "DPIManager", isDirectory: true)
         .appendingPathComponent("config.json")
 
     /// A missing file is an empty config. Decoding errors name the entry and field, e.g. `displays[1].productID`.
