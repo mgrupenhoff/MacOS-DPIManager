@@ -2,7 +2,11 @@ import Foundation
 
 /// One row in the "Add sharp sizes" checklist.
 struct SizeChecklistRow: Equatable, Identifiable {
-    enum Tag: Equatable { case none, ownedByMacOS, availableNow, willBeRemoved }
+    enum Tag: Equatable {
+        case none, ownedByMacOS, availableNow, willBeRemoved
+        /// Too large to draw at 2× within the backing limit; `measured` is false for the fallback limit.
+        case tooLarge(measured: Bool)
+    }
 
     let size: PixelSize
     let isChecked: Bool
@@ -40,6 +44,7 @@ struct SizeChecklist: Equatable {
         current: DisplayMode?,
         installedPixels: Set<PixelSize>?,
         backingLimit: PixelSize,
+        backingLimitIsMeasured: Bool,
         showOdd: Bool
     ) -> SizeChecklist {
         let offered = Dictionary(grouping: modes.filter {
@@ -62,6 +67,7 @@ struct SizeChecklist: Equatable {
             let tag: SizeChecklistRow.Tag =
                 if isLocked { .ownedByMacOS }
                 else if isOffered { isChecked ? .availableNow : .willBeRemoved }
+                else if !size.fitsHiDPI(within: backingLimit) { .tooLarge(measured: backingLimitIsMeasured) }
                 else { .none }
 
             // Odd rows the owner chose stay visible; locked ones hide with the rest, since
