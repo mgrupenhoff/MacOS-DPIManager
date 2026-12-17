@@ -1,4 +1,5 @@
 import Foundation
+import ServiceManagement
 import Testing
 @testable import DPIManager
 
@@ -257,6 +258,33 @@ struct WatcherAgentTests {
             return (0, "\tpid = 60240\n")
         }
         #expect(disabledBool.state() == .disabled)
+
+        // Off in Login Items, which launchd still reports as enabled.
+        let offInLoginItems = makeAgent(home: home.url, loginItemStatus: { url in
+            url == missing.plistURL ? .requiresApproval : .enabled
+        }) { args in
+            if args == ["print-disabled", "gui/501"] {
+                return (0, "disabled services = {\n\t\"\(Self.label)\" => enabled\n}\n")
+            }
+            return (113, "Could not find service")
+        }
+        #expect(offInLoginItems.state() == .disabled)
+    }
+
+    @Test func respectsOffInLoginItems() throws {
+        let home = try TempRoot()
+        var calls: [[String]] = []
+        let agent = makeAgent(home: home.url, loginItemStatus: { _ in .requiresApproval }) { args in
+            calls.append(args)
+            return (113, "Could not find service")
+        }
+        let original = try writePlist(to: agent.plistURL, executablePath: "/Applications/Old.app/Contents/MacOS/DPIManager")
+
+        let result = try agent.reconcile(enabled: true)
+
+        #expect(result == .unchanged)
+        #expect(try Data(contentsOf: agent.plistURL) == original)
+        #expect(!calls.contains { $0.first == "bootout" || $0.first == "bootstrap" })
     }
 
     @Test func bootstrapFailureThrows() throws {
@@ -387,6 +415,7 @@ struct WatcherAgentTests {
     private func makeAgent(
         home: URL,
         executablePath: String = WatcherAgentTests.appsExecutable,
+        loginItemStatus: @escaping (URL) -> SMAppService.Status = { _ in .enabled },
         sleep: @escaping (TimeInterval) -> Void = { _ in },
         launchctl: @escaping ([String]) -> (status: Int32, output: String) = { _ in (0, "") }
     ) -> WatcherAgent {
@@ -396,6 +425,7 @@ struct WatcherAgentTests {
             homeDirectory: home,
             uid: Self.uid,
             launchctl: launchctl,
+            loginItemStatus: loginItemStatus,
             sleep: sleep
         ))
     }

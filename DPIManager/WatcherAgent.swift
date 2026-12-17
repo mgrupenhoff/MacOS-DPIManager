@@ -1,4 +1,5 @@
 import Foundation
+import ServiceManagement
 
 /// Errors reported while installing or updating the watcher LaunchAgent.
 enum WatcherAgentError: LocalizedError, Equatable {
@@ -27,6 +28,9 @@ struct WatcherAgent {
         var homeDirectory: URL
         var uid: uid_t
         var launchctl: ([String]) -> (status: Int32, output: String)
+        /// The plist's Login Items status. Turning the item off there doesn't mark the job
+        /// disabled in launchd; only this reports it.
+        var loginItemStatus: (URL) -> SMAppService.Status = { _ in .enabled }
         var sleep: (TimeInterval) -> Void = Thread.sleep(forTimeInterval:)
 
         static var live: Environment {
@@ -36,6 +40,7 @@ struct WatcherAgent {
                 homeDirectory: FileManager.default.homeDirectoryForCurrentUser,
                 uid: getuid(),
                 launchctl: WatcherAgent.runLaunchctl,
+                loginItemStatus: SMAppService.statusForLegacyPlist(at:),
                 sleep: Thread.sleep(forTimeInterval:)
             )
         }
@@ -191,7 +196,9 @@ struct WatcherAgent {
         environment.launchctl(["print", serviceTarget]).status == 0
     }
 
+    /// Off in Login Items, or disabled in launchd (`launchctl disable`).
     private func isDisabled() -> Bool {
+        if environment.loginItemStatus(plistURL) == .requiresApproval { return true }
         let result = environment.launchctl(["print-disabled", domain])
         guard result.status == 0 else { return false }
         let quotedLabel = "\"\(label)\""
