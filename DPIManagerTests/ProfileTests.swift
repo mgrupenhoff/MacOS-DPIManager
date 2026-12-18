@@ -329,4 +329,50 @@ struct ProfileTests {
         #expect(decodedTrue.displays[0] == explicitTrue)
         #expect(decodedTrue.displays[0].sizes?.aspectRatio?.evenOnly == true)
     }
+
+    @Test func settingsDefaultWhenMissing() throws {
+        let missing = try JSONDecoder().decode(ProfileConfig.self, from: Data(#"{"version":1,"displays":[]}"#.utf8))
+        #expect(missing.settings == AppSettings())
+        #expect(missing.settings.dithering == .system)
+        #expect(!missing.hasEnabledJob)
+
+        let emptySettings = try JSONDecoder().decode(ProfileConfig.self, from: Data(#"{"version":1,"displays":[],"settings":{}}"#.utf8))
+        #expect(emptySettings.settings == AppSettings())
+        #expect(!emptySettings.hasEnabledJob)
+    }
+
+    @Test func ditheringOffDecodes() throws {
+        let config = try JSONDecoder().decode(
+            ProfileConfig.self,
+            from: Data(#"{"version":1,"displays":[],"settings":{"dithering":"off"}}"#.utf8)
+        )
+        #expect(config.settings.dithering == .off)
+        #expect(config.hasEnabledJob)
+        #expect(DitheringSetting.system.label == "System")
+        #expect(DitheringSetting.off.label == "Off")
+    }
+
+    @Test func invalidDitheringNamesField() throws {
+        let url = try Self.writeConfig(#"{"version":1,"displays":[],"settings":{"dithering":"sometimes"}}"#)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let error = try #require(throws: ProfileError.self) { try ProfileConfig.load(from: url) }
+        guard case .invalidConfig(let message) = error else {
+            Issue.record("wrong error \(error)")
+            return
+        }
+        #expect(message.contains("settings.dithering"))
+    }
+
+    @Test func defaultSettingsNotWritten() throws {
+        let json = String(decoding: try ProfileConfig(displays: []).jsonData(), as: UTF8.self)
+        #expect(!json.contains(#""settings""#))
+    }
+
+    @Test func ditheringOffRoundTrips() throws {
+        let original = ProfileConfig(displays: [], settings: AppSettings(dithering: .off))
+        let data = try original.jsonData()
+        let decoded = try JSONDecoder().decode(ProfileConfig.self, from: data)
+        #expect(decoded == original)
+    }
 }

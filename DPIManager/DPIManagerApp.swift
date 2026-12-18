@@ -18,6 +18,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         super.init()
     }
 
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        Task.detached(priority: .utility) {
+            DitheringSettingsModel.reconcileAtLaunch()
+        }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         model.revertSwitch()
     }

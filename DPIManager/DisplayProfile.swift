@@ -226,15 +226,54 @@ extension DisplayProfile: Codable {
     }
 }
 
-/// The user's profiles, stored as JSON.
+/// Temporal dithering preference kept in force by the background watcher when set to `off`.
+enum DitheringSetting: String, Codable, CaseIterable {
+    case system
+    case off
+
+    /// Display name for the segmented control.
+    var label: String {
+        switch self {
+        case .system: "System"
+        case .off: "Off"
+        }
+    }
+}
+
+/// Top-level app settings stored alongside display profiles in `config.json`.
+struct AppSettings: Equatable {
+    var dithering: DitheringSetting = .system
+}
+
+extension AppSettings: Codable {
+    private enum CodingKeys: String, CodingKey { case dithering }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        dithering = try container.decodeIfPresent(DitheringSetting.self, forKey: .dithering) ?? .system
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(dithering, forKey: .dithering)
+    }
+}
+
+/// The user's profiles and settings, stored as JSON.
 struct ProfileConfig: Equatable {
     var version = 1
     var displays: [DisplayProfile]
+    var settings = AppSettings()
+
+    /// True when at least one background watcher job is enabled. Each future job adds one term.
+    var hasEnabledJob: Bool {
+        settings.dithering == .off
+    }
 
     /// `~/Library/Application Support/<bundle ID>/config.json`, so builds with
     /// different bundle IDs (upstream, other forks) keep separate configs.
     static let defaultURL = URL.applicationSupportDirectory
-        .appendingPathComponent(Bundle.main.bundleIdentifier ?? "DPIManager", isDirectory: true)
+        .appendingPathComponent(AppBundle.bundleID ?? "DPIManager", isDirectory: true)
         .appendingPathComponent("config.json")
 
     /// A missing file is an empty config. Decoding errors name the entry and field, e.g. `displays[1].productID`.
@@ -265,12 +304,22 @@ struct ProfileConfig: Equatable {
 }
 
 extension ProfileConfig: Codable {
-    private enum CodingKeys: String, CodingKey { case version, displays }
+    private enum CodingKeys: String, CodingKey { case version, displays, settings }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         version = try container.decodeIfPresent(Int.self, forKey: .version) ?? 1
         displays = try container.decode([DisplayProfile].self, forKey: .displays)
+        settings = try container.decodeIfPresent(AppSettings.self, forKey: .settings) ?? AppSettings()
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(version, forKey: .version)
+        try container.encode(displays, forKey: .displays)
+        if settings != AppSettings() {
+            try container.encode(settings, forKey: .settings)
+        }
     }
 }
 

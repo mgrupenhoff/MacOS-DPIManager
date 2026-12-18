@@ -550,6 +550,22 @@ struct AppModelTests {
         #expect(setup.runner.plans.isEmpty)
     }
 
+    @Test func savingProfileKeepsSettings() throws {
+        let setup = try Setup(displays: [Self.acer], config: nil)
+        try setup.writeConfig(#"{"version":1,"displays":[],"settings":{"dithering":"off"}}"#)
+        setup.model.refresh()
+
+        let editor = try setup.editor(Self.acer)
+        try setup.overrides.install(editor.draft.fileContents(), for: Self.acer)
+        #expect(setup.model.primaryAction(for: editor) == .saveProfile)
+
+        setup.model.saveProfile(editor)
+
+        let reloaded = try setup.loadConfig()
+        #expect(reloaded.displays == [editor.draft])
+        #expect(reloaded.settings.dithering == .off)
+    }
+
     @Test func saveIsRefusedWhenTheActionIsNotSave() throws {
         let setup = try Setup(displays: [Self.acer], config: nil)
         let editor = try setup.editor(Self.acer)

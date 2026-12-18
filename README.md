@@ -39,6 +39,7 @@ For HiDPI changes, you'll be prompted for your admin password.
 - Enables and disables HiDPI (Retina scaling) modes
 - Supports predefined and custom resolutions
 - Adjusts font smoothing settings (-1 through 3)
+- Turns off temporal dithering on Apple Silicon (idea and method from [Stillcolor](https://github.com/aiaf/Stillcolor))
 - Works on Apple Silicon and Intel Macs
 - Native SwiftUI interface
 
@@ -61,6 +62,7 @@ For HiDPI changes, you'll be prompted for your admin password.
 - Enabling HiDPI writes override files to `/Library/Displays/Contents/Resources/Overrides`
 - Disabling HiDPI removes them
 - A reboot is required for changes to take effect
+- Turning dithering off adds a small background agent to Login Items that keeps it off after restarts and display changes; setting it back to System removes the agent
 
 ---
 

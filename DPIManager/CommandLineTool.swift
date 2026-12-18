@@ -14,10 +14,12 @@ struct FileHandleStream: TextOutputStream {
 ///     DPIManager status [--config <path>]
 ///     DPIManager install [--dry-run] [--config <path>]
 ///     DPIManager default-profile [--config <path>]
+///     DPIManager dithering [--config <path>]
 ///     DPIManager modes
 enum CommandLineTool {
-    /// `apply` is internal: `PrivilegedRunner` runs it as root, so it isn't in the usage text.
-    static let commands: Set<String> = ["status", "install", "default-profile", "modes", "apply"]
+    /// `apply` and `watch` are internal: `PrivilegedRunner` runs `apply` as root and the LaunchAgent
+    /// runs `watch`, so they aren't in the usage text.
+    static let commands: Set<String> = ["status", "install", "default-profile", "dithering", "modes", "apply", "watch"]
 
     /// Everything the commands read from or change on this Mac. Tests replace parts of it.
     struct Environment {
@@ -28,12 +30,15 @@ enum CommandLineTool {
         var displays: () -> [Display] = { MainActor.assumeIsolated { DisplayManager.connectedDisplays() } }
         var displayResolutionEnabled: () -> Bool? = { WindowServerPreferences.displayResolutionEnabled() }
         var runner: (InstallPlan) throws -> [String] = PrivilegedRunner.run
+        var dithering: Dithering.Environment = .live
+        var agent: WatcherAgent.Environment = .live
     }
 
-    private static let usage = """
+    static let usage = """
         usage: DPIManager status [--config <path>]
                DPIManager install [--dry-run] [--config <path>]
                DPIManager default-profile [--config <path>]
+               DPIManager dithering [--config <path>]
                DPIManager modes
         """
 
@@ -46,6 +51,13 @@ enum CommandLineTool {
         var errors = FileHandleStream(.standardError)
         if args.first == "apply" {
             return apply(Array(args.dropFirst()), output: &output, errors: &errors)
+        }
+        if args.first == "watch" {
+            guard args.count == 1 else {
+                print(usage, to: &errors)
+                return usageError
+            }
+            Watcher.run()
         }
         if args.first == "modes" {
             guard args.count == 1 else {
@@ -71,6 +83,8 @@ enum CommandLineTool {
                 if !options.dryRun {
                     try install(config: config, environment: environment, to: &output)
                 }
+            case "dithering":
+                printDithering(config: config, environment: environment, to: &output)
             default:
                 try printStatus(config: config, environment: environment, showChanges: false, to: &output)
             }
@@ -153,6 +167,25 @@ enum CommandLineTool {
             print("connected \(display.name) \(display.modelIDDescription)"
                   + " \(hasProfile ? "has profile" : "no profile") current \(display.currentMode?.description ?? "unknown")",
                   to: &output)
+        }
+    }
+
+    /// The dithering setting, `enableDither` on each framebuffer and the watcher agent's state.
+    private static func printDithering(config: ProfileConfig, environment: Environment,
+                                       to output: inout some TextOutputStream) {
+        print("setting: \(config.settings.dithering.rawValue)", to: &output)
+        for framebuffer in environment.dithering.framebuffers() {
+            print("\(framebuffer.kind): \(framebuffer.ditherEnabled.map { $0 ? "on" : "off" } ?? "n/a")", to: &output)
+        }
+        print("agent: \(agentDescription(WatcherAgent(environment: environment.agent).state()))", to: &output)
+    }
+
+    private static func agentDescription(_ state: WatcherAgent.State) -> String {
+        switch state {
+        case .notInstalled: "not installed"
+        case .disabled: "disabled in Login Items"
+        case .notRunning: "not running"
+        case .running(let pid): "running (pid \(pid))"
         }
     }
 

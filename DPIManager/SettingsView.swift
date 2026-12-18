@@ -1,11 +1,13 @@
+import AppKit
 import SwiftUI
 
-/// The Settings window: font smoothing, which is Mac-wide and unrelated to overrides.
+/// The Settings window: Mac-wide settings unrelated to per-display overrides.
 struct SettingsView: View {
     @State private var selection = FontSmoothing.system
     /// The stored number, which may be one no choice has; choosing System then still applies.
     @State private var stored: Int?
     @State private var message: String?
+    @State private var dithering = DitheringSettingsModel()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -22,14 +24,25 @@ struct SettingsView: View {
                     .disabled(selection.value == stored)
                 if let message { Caption(message, color: Theme.textSecondary) }
             }
+
+            if dithering.isSupported {
+                Divider()
+                    .padding(.vertical, 4)
+                DitheringSettingsSection(model: dithering)
+            }
         }
         .padding(22)
-        .frame(width: 420)
+        .frame(width: 460)
         .background(Theme.mainBackground)
         .preferredColorScheme(.dark)
         .task {
+            dithering.load()
             stored = await FontSmoothing.storedValue()
             selection = FontSmoothing(value: stored)
+        }
+        .onReceive(NotificationCenter.default
+            .publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            dithering.refreshStatus()
         }
     }
 

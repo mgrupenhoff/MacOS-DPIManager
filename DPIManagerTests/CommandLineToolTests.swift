@@ -1,4 +1,5 @@
 import Foundation
+import IOKit
 import Testing
 @testable import DPIManager
 
@@ -137,6 +138,7 @@ struct CommandLineToolTests {
     @Test(arguments: [
         ["--bogus"], ["status", "--bogus"], ["status", "--config"], ["status", "--dry-run"],
         ["modes", "--bogus"], ["modes", "--config", "/tmp/config.json"], ["nothing"], [],
+        ["dithering", "--dry-run"], ["watch", "--bogus"], ["watch", "--config", "/tmp/config.json"],
     ])
     func badArgumentsAreUsageErrors(args: [String]) {
         let (status, _) = Self.run(args, root: FileManager.default.temporaryDirectory)
@@ -196,6 +198,42 @@ struct CommandLineToolTests {
             "  1600×900 · 3200×1800 px · 60 Hz · HiDPI · default · in use",
             "  1920×1080 · 1920×1080 px · 60 Hz · native",
         ])
+    }
+
+    @Test func ditheringCommandPrintsStatus() throws {
+        let home = try TempRoot()
+        let agentEnvironment = WatcherAgent.Environment(
+            bundleID: "com.example.DPIManager", executablePath: "/Applications/DPIManager.app/Contents/MacOS/DPIManager",
+            homeDirectory: home.url, uid: 501,
+            launchctl: { args in args.first == "print" ? (0, "\tstate = running\n\tpid = 42\n") : (0, "") }
+        )
+        let agent = WatcherAgent(environment: agentEnvironment)
+        try FileManager.default.createDirectory(at: agent.plistURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try WatcherAgent.plistData(bundleID: agentEnvironment.bundleID, executablePath: agentEnvironment.executablePath).write(to: agent.plistURL)
+        let env = CommandLineTool.Environment(
+            config: ProfileConfig(displays: [], settings: AppSettings(dithering: .off)),
+            dithering: Dithering.Environment(
+                framebuffers: { [Framebuffer(registryID: 1, isExternal: false, ditherEnabled: false),
+                                 Framebuffer(registryID: 2, isExternal: true, ditherEnabled: false)] },
+                setDither: { _, _ in Issue.record("dithering is read-only"); return KERN_FAILURE }
+            ),
+            agent: agentEnvironment
+        )
+
+        let (status, output) = Self.run(["dithering"], environment: env)
+        #expect(status == 0)
+        #expect(output == """
+            setting: off
+            built-in: off
+            external: off
+            agent: running (pid 42)
+
+            """)
+    }
+
+    @Test func usageListsDithering() {
+        #expect(CommandLineTool.usage.contains("DPIManager dithering"))
+        #expect(!CommandLineTool.usage.contains("watch"))
     }
 
     @Test func installUsesEvenOnlyFilterFromConfig() throws {
