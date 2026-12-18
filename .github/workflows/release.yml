@@ -28,10 +28,13 @@ jobs:
           -destination 'platform=macOS' -only-testing:DPIManagerTests
           CODE_SIGNING_ALLOWED=NO
 
+      # CLANG_COVERAGE_MAPPING=NO: building the scheme otherwise turns coverage instrumentation on,
+      # and the released app writes default.profraw into whatever directory it runs from.
       - name: Build (universal, ad-hoc signed)
         run: >
           xcodebuild build -project DPIManager.xcodeproj -scheme DPIManager
           -configuration Release -destination 'generic/platform=macOS' -derivedDataPath build
+          CLANG_COVERAGE_MAPPING=NO
           CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=
           MARKETING_VERSION="${VERSION#v}"
 
