@@ -83,6 +83,10 @@ enum Watcher {
     static let debounceDelay: TimeInterval = 1
     /// `EX_TEMPFAIL`: launchd restarts the watcher (`KeepAlive` on unsuccessful exit), now on the new build.
     static let restartExitCode: Int32 = 75
+    /// How long a replaced watcher waits before exiting for launchd to start the new build.
+    /// Launching a newly installed build within a second or so of it appearing gets it killed
+    /// with "Launch Constraint Violation"; launches 10 s later succeeded every time.
+    static let replacementSettleDelay: TimeInterval = 15
 
     /// Loads `config.json` for a run, rereading it every time so edits apply without a restart.
     /// Unlike `ProfileConfig.load`, a missing file is an error rather than an empty config: the owner
@@ -192,7 +196,7 @@ enum Watcher {
             log("Couldn't watch \(path): \(String(cString: strerror(errno))).")
             return nil
         }
-        // Off the main queue: waiting for a replacement blocks for up to 30 s.
+        // Off the main queue: waiting for a replacement blocks for up to 30 s, then the settle delay.
         let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor,
                                                                eventMask: [.delete, .rename, .revoke],
                                                                queue: .global(qos: .utility))
@@ -200,7 +204,8 @@ enum Watcher {
             switch waitForExecutable(at: path, exists: FileManager.default.isExecutableFile(atPath:),
                                      sleep: Thread.sleep(forTimeInterval:)) {
             case .replaced:
-                log("The executable was replaced; exiting so launchd starts the new build.")
+                log("The executable was replaced; exiting in \(Int(replacementSettleDelay)) s so launchd starts the new build.")
+                Thread.sleep(forTimeInterval: replacementSettleDelay)
                 exit(restartExitCode)
             case .removed:
                 agent.removePlist()
