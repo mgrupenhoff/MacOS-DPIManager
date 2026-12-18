@@ -32,6 +32,8 @@ struct WatcherAgent {
         /// disabled in launchd; only this reports it.
         var loginItemStatus: (URL) -> SMAppService.Status = { _ in .enabled }
         var sleep: (TimeInterval) -> Void = Thread.sleep(forTimeInterval:)
+        /// Starts a process in a session of its own and doesn't wait for it; false if it didn't start.
+        var spawnDetached: ([String]) -> Bool = { _ in true }
 
         static var live: Environment {
             Environment(
@@ -41,7 +43,8 @@ struct WatcherAgent {
                 uid: getuid(),
                 launchctl: WatcherAgent.runLaunchctl,
                 loginItemStatus: SMAppService.statusForLegacyPlist(at:),
-                sleep: Thread.sleep(forTimeInterval:)
+                sleep: Thread.sleep(forTimeInterval:),
+                spawnDetached: WatcherAgent.spawnDetached
             )
         }
     }
@@ -163,6 +166,20 @@ struct WatcherAgent {
         return (loaded || hadPlist) ? .removed : .unchanged
     }
 
+    /// Unloads the agent and loads its plist again, from a process in its own session so it outlives
+    /// the watcher it stops. Used by the watcher after an upgrade: loading the plist makes macOS
+    /// accept the new build's code signature, while launchd's restart of the loaded job fails its
+    /// launch constraint once. Returns false if the process didn't start.
+    func reload() -> Bool {
+        environment.spawnDetached(reloadCommand)
+    }
+
+    /// The command `reload()` runs. `bootstrap` is retried while launchd finishes the unload.
+    var reloadCommand: [String] {
+        let script = #"/bin/launchctl bootout "$1"; for _ in 1 2 3 4 5 6 7 8 9 10; do /bin/launchctl bootstrap "$2" "$3" && exit 0; sleep 0.5; done; exit 1"#
+        return ["/bin/sh", "-c", script, "sh", serviceTarget, domain, plistURL.path]
+    }
+
     /// Deletes the plist file without calling `launchctl`. Used by the watcher itself before exiting.
     func removePlist() {
         try? FileManager.default.removeItem(at: plistURL)
@@ -223,6 +240,17 @@ struct WatcherAgent {
             return pid
         }
         return nil
+    }
+
+    private static func spawnDetached(_ command: [String]) -> Bool {
+        var attributes: posix_spawnattr_t?
+        posix_spawnattr_init(&attributes)
+        defer { posix_spawnattr_destroy(&attributes) }
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSID))
+        var arguments = command.map { strdup($0) } + [nil]
+        defer { arguments.forEach { free($0) } }
+        var pid: pid_t = 0
+        return posix_spawn(&pid, command[0], nil, &attributes, &arguments, environ) == 0
     }
 
     private static func runLaunchctl(_ arguments: [String]) -> (status: Int32, output: String) {

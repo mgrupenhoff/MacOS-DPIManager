@@ -410,6 +410,37 @@ struct WatcherAgentTests {
         #expect(bootstrapIndex > thirdPrintIndex)
     }
 
+    @Test func reloadSpawnsBootoutThenBootstrap() throws {
+        let home = try TempRoot()
+        for started in [true, false] {
+            var spawned: [[String]] = []
+            var launchctlCalls = 0
+            let agent = WatcherAgent(environment: WatcherAgent.Environment(
+                bundleID: Self.bundleID,
+                executablePath: Self.appsExecutable,
+                homeDirectory: home.url,
+                uid: Self.uid,
+                launchctl: { _ in
+                    launchctlCalls += 1
+                    return (0, "")
+                },
+                spawnDetached: { spawned.append($0); return started }
+            ))
+
+            #expect(agent.reload() == started)
+
+            #expect(launchctlCalls == 0)
+            let command = try #require(spawned.first)
+            #expect(spawned.count == 1)
+            #expect(Array(command.prefix(2)) == ["/bin/sh", "-c"])
+            #expect(Array(command.dropFirst(3)) == ["sh", "gui/501/\(Self.label)", "gui/501", agent.plistURL.path])
+            let script = command[2]
+            let bootout = try #require(script.range(of: #"/bin/launchctl bootout "$1""#))
+            let bootstrap = try #require(script.range(of: #"/bin/launchctl bootstrap "$2" "$3""#))
+            #expect(bootout.upperBound <= bootstrap.lowerBound)
+        }
+    }
+
     // MARK: - Helpers
 
     private func makeAgent(

@@ -81,12 +81,14 @@ final class Debouncer: @unchecked Sendable {
 enum Watcher {
     /// Quiet time after the last display event before the jobs run.
     static let debounceDelay: TimeInterval = 1
-    /// `EX_TEMPFAIL`: launchd restarts the watcher (`KeepAlive` on unsuccessful exit), now on the new build.
+    /// `EX_TEMPFAIL`: launchd restarts the watcher (`KeepAlive` on unsuccessful exit). The fallback
+    /// when reloading the agent after an upgrade doesn't stop this watcher.
     static let restartExitCode: Int32 = 75
-    /// How long a replaced watcher waits before exiting for launchd to start the new build.
-    /// Launching a newly installed build within a second or so of it appearing gets it killed
-    /// with "Launch Constraint Violation"; launches 10 s later succeeded every time.
-    static let replacementSettleDelay: TimeInterval = 15
+    /// How long after a new executable appears the watcher reloads the agent, so an installer
+    /// that copies files one at a time can finish the bundle.
+    static let replacementSettleDelay: TimeInterval = 3
+    /// How long the reload has to stop this watcher before it exits on its own.
+    static let reloadTimeout: TimeInterval = 30
 
     /// Loads `config.json` for a run, rereading it every time so edits apply without a restart.
     /// Unlike `ProfileConfig.load`, a missing file is an error rather than an empty config: the owner
@@ -186,9 +188,9 @@ enum Watcher {
         [DitheringJob(environment: .live, log: log)]
     }
 
-    /// Exits when the executable at `path` is deleted, renamed or revoked: with `restartExitCode`
-    /// when a new one appears there, else after removing the plist so Login Items doesn't list a
-    /// deleted app. Nil (logged) when the file can't be watched.
+    /// Acts when the executable at `path` is deleted, renamed or revoked: when a new one appears
+    /// there, reloads the agent so launchd starts the new build; else removes the plist so Login
+    /// Items doesn't list a deleted app, and exits. Nil (logged) when the file can't be watched.
     private static func watchExecutable(at path: String, agent: WatcherAgent,
                                         log: @escaping (String) -> Void) -> DispatchSourceFileSystemObject? {
         let descriptor = open(path, O_EVTONLY)
@@ -196,7 +198,7 @@ enum Watcher {
             log("Couldn't watch \(path): \(String(cString: strerror(errno))).")
             return nil
         }
-        // Off the main queue: waiting for a replacement blocks for up to 30 s, then the settle delay.
+        // Off the main queue: waiting for a replacement blocks for up to 30 s, then the reload.
         let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor,
                                                                eventMask: [.delete, .rename, .revoke],
                                                                queue: .global(qos: .utility))
@@ -204,8 +206,14 @@ enum Watcher {
             switch waitForExecutable(at: path, exists: FileManager.default.isExecutableFile(atPath:),
                                      sleep: Thread.sleep(forTimeInterval:)) {
             case .replaced:
-                log("The executable was replaced; exiting in \(Int(replacementSettleDelay)) s so launchd starts the new build.")
                 Thread.sleep(forTimeInterval: replacementSettleDelay)
+                if agent.reload() {
+                    log("The executable was replaced; reloading the agent to start the new build.")
+                    Thread.sleep(forTimeInterval: reloadTimeout)
+                    log("The reload didn't stop the watcher; exiting so launchd restarts it.")
+                } else {
+                    log("The executable was replaced, but the agent reload didn't start; exiting so launchd restarts the watcher.")
+                }
                 exit(restartExitCode)
             case .removed:
                 agent.removePlist()
