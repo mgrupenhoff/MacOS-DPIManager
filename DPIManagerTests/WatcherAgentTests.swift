@@ -213,7 +213,7 @@ struct WatcherAgentTests {
         let home = try TempRoot()
 
         // No plist file -> notInstalled without needing launchctl.
-        let missing = makeAgent(home: home.url) { _ in (0, "\tpid = 60240\n") }
+        let missing = makeAgent(home: home.url, launchctl: { _ in (0, "\tpid = 60240\n") })
         #expect(missing.state() == .notInstalled)
 
         try writePlist(to: missing.plistURL, executablePath: Self.appsExecutable)
@@ -260,13 +260,13 @@ struct WatcherAgentTests {
         #expect(disabledBool.state() == .disabled)
 
         // Off in Login Items, which launchd still reports as enabled.
-        let offInLoginItems = makeAgent(home: home.url, loginItemStatus: { url in
-            url == missing.plistURL ? .requiresApproval : .enabled
-        }) { args in
+        let offInLoginItems = makeAgent(home: home.url) { args in
             if args == ["print-disabled", "gui/501"] {
                 return (0, "disabled services = {\n\t\"\(Self.label)\" => enabled\n}\n")
             }
             return (113, "Could not find service")
+        } loginItemStatus: { url in
+            url == missing.plistURL ? .requiresApproval : .enabled
         }
         #expect(offInLoginItems.state() == .disabled)
     }
@@ -274,9 +274,11 @@ struct WatcherAgentTests {
     @Test func respectsOffInLoginItems() throws {
         let home = try TempRoot()
         var calls: [[String]] = []
-        let agent = makeAgent(home: home.url, loginItemStatus: { _ in .requiresApproval }) { args in
+        let agent = makeAgent(home: home.url) { args in
             calls.append(args)
             return (113, "Could not find service")
+        } loginItemStatus: { _ in
+            .requiresApproval
         }
         let original = try writePlist(to: agent.plistURL, executablePath: "/Applications/Old.app/Contents/MacOS/DPIManager")
 
@@ -374,11 +376,7 @@ struct WatcherAgentTests {
         var bootedOut = false
         var printsAfterBootout = 0
 
-        let agent = makeAgent(
-            home: home.url,
-            executablePath: Self.appsExecutable,
-            sleep: { sleeps.append($0) }
-        ) { args in
+        let agent = makeAgent(home: home.url, executablePath: Self.appsExecutable) { args in
             calls.append(args)
             switch args.first {
             case "print":
@@ -391,6 +389,8 @@ struct WatcherAgentTests {
             default:
                 return (0, "")
             }
+        } sleep: {
+            sleeps.append($0)
         }
         try writePlist(to: agent.plistURL, executablePath: oldExecutable)
 
@@ -415,9 +415,9 @@ struct WatcherAgentTests {
     private func makeAgent(
         home: URL,
         executablePath: String = WatcherAgentTests.appsExecutable,
+        launchctl: @escaping ([String]) -> (status: Int32, output: String) = { _ in (0, "") },
         loginItemStatus: @escaping (URL) -> SMAppService.Status = { _ in .enabled },
-        sleep: @escaping (TimeInterval) -> Void = { _ in },
-        launchctl: @escaping ([String]) -> (status: Int32, output: String) = { _ in (0, "") }
+        sleep: @escaping (TimeInterval) -> Void = { _ in }
     ) -> WatcherAgent {
         WatcherAgent(environment: WatcherAgent.Environment(
             bundleID: Self.bundleID,
