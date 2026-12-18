@@ -214,28 +214,43 @@ enum Watcher {
     }
 }
 
-/// Turns down a Quit Apple event sent to the watcher, as `quit app id "…"` does to every process
-/// with the app's bundle ID. Accepting one would exit 0, and launchd restarts the watcher only
-/// after a failure. Quits sent by logout, restart or shutdown go through.
+/// Turns down Quit Apple events from scripts and tools that quit every app: accepting one would
+/// exit 0, and launchd restarts the watcher only after a failure. Quits during logout, restart or
+/// shutdown go through, recognized by the event's quit reason or by the power-off notification
+/// that precedes them, so the watcher never holds up the end of a session.
 @MainActor
-private final class QuitGuard: NSObject, NSApplicationDelegate {
+final class QuitGuard: NSObject, NSApplicationDelegate {
     private let log: (String) -> Void
+    private var sessionIsEnding = false
+    private var powerOffObserver: NSObjectProtocol?
 
     init(log: @escaping (String) -> Void) {
         self.log = log
+        super.init()
+        powerOffObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.willPowerOffNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.sessionIsEnding = true }
+        }
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let reason = NSAppleEventManager.shared().currentAppleEvent?
             .attributeDescriptor(forKeyword: kAEQuitReason)?.enumCodeValue
-        if let reason, Self.sessionEndingReasons.contains(reason) {
+        if Self.allowsQuit(reason: reason, sessionIsEnding: sessionIsEnding) {
             return .terminateNow
         }
         log("Ignored a request to quit; the setting or Login Items turns the watcher off.")
         return .terminateCancel
     }
 
-    private static let sessionEndingReasons: Set<OSType> = [
+    nonisolated static func allowsQuit(reason: OSType?, sessionIsEnding: Bool) -> Bool {
+        if sessionIsEnding { return true }
+        guard let reason else { return false }
+        return sessionEndingReasons.contains(reason)
+    }
+
+    private nonisolated static let sessionEndingReasons: Set<OSType> = [
         OSType(kAELogOut), OSType(kAEReallyLogOut), OSType(kAEShowRestartDialog), OSType(kAERestart),
         OSType(kAEShowShutdownDialog), OSType(kAEShutDown),
     ]

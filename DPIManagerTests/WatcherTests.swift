@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 import IOKit
 import Testing
 @testable import DPIManager
@@ -171,5 +172,15 @@ struct WatcherTests {
 
         #expect(change == .removed)
         #expect(sleeps.count == 3)
+    }
+
+    @Test func quitGuardAllowsOnlySessionEndingQuits() {
+        #expect(!QuitGuard.allowsQuit(reason: nil, sessionIsEnding: false))
+        #expect(!QuitGuard.allowsQuit(reason: OSType(kAEQuitApplication), sessionIsEnding: false))
+        for reason in [kAELogOut, kAEReallyLogOut, kAEShowRestartDialog, kAERestart,
+                       kAEShowShutdownDialog, kAEShutDown] {
+            #expect(QuitGuard.allowsQuit(reason: OSType(reason), sessionIsEnding: false))
+        }
+        #expect(QuitGuard.allowsQuit(reason: nil, sessionIsEnding: true))
     }
 }

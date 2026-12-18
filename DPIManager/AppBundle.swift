@@ -15,8 +15,9 @@ enum AppBundle {
     static var bundleID: String? { app.bundleIdentifier }
 
     /// The app bundle containing `url` when `url` is the watcher helper, else `url` itself.
+    /// Symlinks are resolved first, so a helper reached through one is still recognized.
     static func appURL(forBundleAt url: URL) -> URL {
-        let path = url.standardizedFileURL.path
+        let path = url.resolvingSymlinksInPath().path
         guard path.hasSuffix("/" + helperPath) else { return url }
         return URL(fileURLWithPath: String(path.dropLast(helperPath.count + 1)), isDirectory: true)
     }

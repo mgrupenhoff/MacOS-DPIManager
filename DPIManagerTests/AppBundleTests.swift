@@ -24,4 +24,17 @@ struct AppBundleTests {
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         #expect(AppBundle.appURL(forBundleAt: helperBundle).path == app.path)
     }
+
+    @Test func helperReachedThroughSymlinkMapsToTheRealApp() throws {
+        let root = try TempRoot()
+        let realApp = root.url.appendingPathComponent("Real/DPIManager.app", isDirectory: true)
+        let helper = realApp.appendingPathComponent(AppBundle.helperPath, isDirectory: true)
+        try FileManager.default.createDirectory(at: helper, withIntermediateDirectories: true)
+        let link = root.url.appendingPathComponent("Linked.app")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: realApp)
+
+        let viaLink = link.appendingPathComponent(AppBundle.helperPath, isDirectory: true)
+        #expect(AppBundle.appURL(forBundleAt: viaLink).path == realApp.resolvingSymlinksInPath().path)
+    }
 }
+
