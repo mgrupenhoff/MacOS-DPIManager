@@ -139,8 +139,9 @@ struct WatcherTests {
             lastSignal = .now
             debouncer.signal(index.isMultiple(of: 2) ? "display reconfigured" : "screens woke")
             // Blocking, not `Task.sleep`: on a cooperative pool busy with parallel tests, an async
-            // sleep can overshoot the 150 ms delay and split the burst.
-            Thread.sleep(forTimeInterval: 0.01)
+            // sleep can overshoot the 150 ms delay and split the burst. `usleep`, since
+            // `Thread.sleep` is unavailable in async code under Swift 6.
+            usleep(10_000)
         }
         try await Task.sleep(for: .milliseconds(450))
 
